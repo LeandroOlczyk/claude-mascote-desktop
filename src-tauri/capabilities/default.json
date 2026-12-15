@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Menor privilégio para a janela do mascote: só ouvir (listen) e parar de ouvir (unlisten) os eventos emitidos pelo lado nativo (claude-event e server-error). O invoke do comando próprio server_status não precisa de permissão aqui: no Tauri 2.13 os comandos do app só passam pelo ACL quando o build.rs declara um AppManifest, e o nosso não declara (conferido em tauri 2.13.1, webview/mod.rs).",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

@@ -1,0 +1,27 @@
+{
+  "nome": "Claude (provisório)",
+  "quadro": [
+    48,
+    48
+  ],
+  "escala": 3,
+  "fps": 8,
+  "cabeca": [
+    24,
+    20
+  ],
+  "mao": [
+    35,
+    32
+  ],
+  "tags": {
+    "ocioso": "idle",
+    "trabalhando": "work",
+    "pensando": "think",
+    "alerta": "alert",
+    "feliz": "happy",
+    "erro": "error",
+    "sonolento": "drowsy",
+    "dormindo": "sleep"
+  }
+}

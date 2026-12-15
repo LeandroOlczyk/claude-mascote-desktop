@@ -1,0 +1,3 @@
+# Liga o runtime C++ (CRT) dentro do .exe: o PC de destino não precisa do VC++ Redistributable.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

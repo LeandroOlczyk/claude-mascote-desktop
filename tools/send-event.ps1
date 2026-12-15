@@ -1,0 +1,189 @@
+﻿<#
+.SYNOPSIS
+Envia um evento de hook do Claude Code ao ClaudePet, para testar o mascote sem abrir o Claude.
+
+.DESCRIPTION
+Monta o mesmo JSON que o Claude Code manda aos hooks e faz POST em http://127.0.0.1:<porta>/event.
+Com -Demo, percorre todos os estados do mascote com pausa de 3 segundos entre eles.
+Se o app não estiver aberto, avisa e sai com código 1.
+
+.PARAMETER Event
+Nome do evento do hook (SessionStart, PreToolUse, Stop...). Obrigatório, a menos que use -Demo.
+
+.PARAMETER Tool
+Ferramenta usada nos eventos de ferramenta e de permissão. Padrão: Bash.
+
+.PARAMETER Detail
+Texto principal do evento: comando (Bash), arquivo (Edit/Write/Read), padrão (Grep/Glob), consulta (WebSearch),
+URL (WebFetch), descrição (Task), mensagem (Notification) ou erro (PostToolUseFailure/StopFailure).
+
+.PARAMETER Session
+Identificador da sessão. Padrão: teste.
+
+.PARAMETER NotificationType
+Tipo da notificação, usado só no evento Notification (por exemplo permission_prompt ou idle_prompt).
+
+.PARAMETER Port
+Porta do ClaudePet (1024 a 65535). Padrão: o campo "porta" de %APPDATA%\ClaudePet\config.json; sem ele, 47823.
+
+.PARAMETER Demo
+Percorre uma sequência de todos os estados, com pausas de 3 segundos.
+
+.EXAMPLE
+powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm test"
+
+.EXAMPLE
+powershell -File tools/send-event.ps1 -Event Notification -NotificationType permission_prompt
+# O balão mostra uma frase fixa do tipo da notificação; o -Detail não vira o texto do balão.
+
+.EXAMPLE
+powershell -File tools/send-event.ps1 -Demo -Port 47823
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet(
+        'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure',
+        'PermissionRequest', 'PermissionDenied', 'Notification', 'SubagentStart', 'SubagentStop',
+        'PreCompact', 'Stop', 'StopFailure', 'SessionEnd', 'Interrupt')]
+    [string]$Event,
+    [string]$Tool = 'Bash',
+    [string]$Detail = '',
+    [string]$Session = 'teste',
+    [string]$NotificationType = '',
+    [ValidateRange(1024, 65535)]
+    [int]$Port,
+    [switch]$Demo
+)
+
+$ErrorActionPreference = 'Stop'
+
+$PortaPadrao = 47823
+
+$EventosComFerramenta = 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied'
+$EventosComErro = 'PostToolUseFailure', 'StopFailure'
+
+# Campo de tool_input que cada ferramenta usa.
+$CampoDaFerramenta = @{
+    Bash      = 'command'
+    Edit      = 'file_path'
+    Write     = 'file_path'
+    Read      = 'file_path'
+    Grep      = 'pattern'
+    Glob      = 'pattern'
+    WebSearch = 'query'
+    WebFetch  = 'url'
+    Task      = 'description'
+}
+
+# Porta gravada pelo ClaudePet em %APPDATA%\ClaudePet\config.json. Ausente ou inválida: porta padrão.
+function Get-PortaConfigurada {
+    if (-not $env:APPDATA) { return $PortaPadrao }
+    $arquivo = Join-Path $env:APPDATA 'ClaudePet\config.json'
+    if (-not (Test-Path -LiteralPath $arquivo -PathType Leaf)) { return $PortaPadrao }
+    try {
+        $porta = [int](Get-Content -LiteralPath $arquivo -Raw -Encoding UTF8 | ConvertFrom-Json).porta
+    }
+    catch {
+        return $PortaPadrao
+    }
+    if ($porta -lt 1024 -or $porta -gt 65535) { return $PortaPadrao }
+    return $porta
+}
+
+function New-ToolInput([string]$Ferramenta, [string]$Texto) {
+    $campo = $CampoDaFerramenta[$Ferramenta]
+    if (-not $campo) { $campo = 'command' }
+    return @{ $campo = $Texto }
+}
+
+function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [string]$Sessao, [string]$TipoNotificacao) {
+    $payload = [ordered]@{
+        session_id      = $Sessao
+        hook_event_name = $NomeEvento
+        cwd             = (Get-Location).Path
+    }
+    if ($EventosComFerramenta -contains $NomeEvento) {
+        $payload.tool_name = $Ferramenta
+        $payload.tool_input = New-ToolInput $Ferramenta $Texto
+    }
+    if ($NomeEvento -eq 'Notification') {
+        $payload.message = $Texto
+        $payload.notification_type = $TipoNotificacao
+    }
+    if ($EventosComErro -contains $NomeEvento) {
+        $payload.error = $Texto
+    }
+    return $payload
+}
+
+function Write-FalhaEExit([string]$Mensagem) {
+    [Console]::Error.WriteLine($Mensagem)
+    exit 1
+}
+
+function Send-Evento([hashtable]$Parametros) {
+    $payload = New-Payload $Parametros.Event $Parametros.Tool $Parametros.Detail $Parametros.Session $Parametros.NotificationType
+    $corpo = [System.Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Depth 5 -Compress))
+    $uri = "http://127.0.0.1:$($Parametros.Port)/event"
+    try {
+        Invoke-RestMethod -Uri $uri -Method Post -Body $corpo `
+            -ContentType 'application/json; charset=utf-8' -TimeoutSec 3 -Headers @{ 'X-ClaudePet' = '1' } | Out-Null
+    }
+    catch {
+        if ($_.Exception.Response) {
+            Write-FalhaEExit "O ClaudePet respondeu com erro ao evento $($Parametros.Event): $($_.Exception.Message)"
+        }
+        Write-FalhaEExit "O ClaudePet não está aberto na porta $($Parametros.Port). Abra o app e tente de novo."
+    }
+}
+
+function Get-SequenciaDemo {
+    return @(
+        @{ Event = 'SessionStart' },
+        @{ Event = 'UserPromptSubmit'; Detail = 'Corrija o bug do login' },
+        @{ Event = 'PreToolUse'; Tool = 'Read'; Detail = 'src/login.ts' },
+        @{ Event = 'PreToolUse'; Tool = 'Bash'; Detail = 'npm test' },
+        @{ Event = 'PostToolUseFailure'; Tool = 'Bash'; Detail = 'npm test falhou com código 1' },
+        @{ Event = 'PermissionRequest'; Tool = 'Bash'; Detail = 'rm -rf build' },
+        @{ Event = 'Notification'; NotificationType = 'permission_prompt'; Detail = 'Claude precisa da sua permissão' },
+        @{ Event = 'PreToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
+        @{ Event = 'PostToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
+        @{ Event = 'SubagentStart' },
+        @{ Event = 'SubagentStop' },
+        @{ Event = 'Stop' },
+        @{ Event = 'SessionEnd' }
+    )
+}
+
+function Invoke-Demo([hashtable]$Base) {
+    $passos = Get-SequenciaDemo
+    for ($i = 0; $i -lt $passos.Count; $i++) {
+        $parametros = $Base.Clone()
+        foreach ($chave in $passos[$i].Keys) { $parametros[$chave] = $passos[$i][$chave] }
+        Write-Host ("[{0}/{1}] {2} {3}" -f ($i + 1), $passos.Count, $parametros.Event, $parametros.Detail)
+        Send-Evento $parametros
+        if ($i -lt $passos.Count - 1) { Start-Sleep -Seconds 3 }
+    }
+}
+
+if (-not $PSBoundParameters.ContainsKey('Port')) { $Port = Get-PortaConfigurada }
+
+$base = @{
+    Event            = $Event
+    Tool             = $Tool
+    Detail           = $Detail
+    Session          = $Session
+    NotificationType = $NotificationType
+    Port             = $Port
+}
+
+if ($Demo) {
+    Invoke-Demo $base
+}
+elseif ($Event) {
+    Send-Evento $base
+    Write-Host "Evento $Event enviado."
+}
+else {
+    Write-FalhaEExit 'Informe -Event com o nome do evento (ou use -Demo). Veja os exemplos com: Get-Help .\tools\send-event.ps1 -Examples'
+}

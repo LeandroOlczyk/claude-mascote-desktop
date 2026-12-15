@@ -1,0 +1,24 @@
+{
+  "name": "claude-pet",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Mascote em pixel art que reage aos hooks do Claude Code",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "tauri": "tauri",
+    "gen:sprite": "node tools/gen-sprite.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.3",
+    "vitest": "^5.1.2"
+  }
+}
