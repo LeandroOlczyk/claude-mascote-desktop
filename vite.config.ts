@@ -1,10 +1,8 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 
-// A pasta skins/ é servida na raiz: /claude/skin.json, /claude/sheet.png...
-// Na Fase 2 as skins passam a vir de %APPDATA%\ClaudePet\skins (skins.rs).
+// As skins não passam pelo Vite: o Rust as lê (skins.rs) e entrega pelo comando load_skin.
 export default defineConfig({
-  publicDir: "skins",
   clearScreen: false,
   server: {
     port: 1420,

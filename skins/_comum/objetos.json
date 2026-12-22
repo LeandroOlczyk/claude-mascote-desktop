@@ -1,0 +1,152 @@
+{
+  "trabalhando": [
+    {
+      "tag": "engrenagens",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -2
+      ]
+    }
+  ],
+  "pensando": [
+    {
+      "tag": "engrenagens_lento",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -2
+      ]
+    }
+  ],
+  "ajudantes": [
+    {
+      "tag": "engrenagens",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -2
+      ]
+    }
+  ],
+  "martelando": [
+    {
+      "tag": "terminal",
+      "ponto": "mao",
+      "deslocamento": [
+        -14,
+        13
+      ]
+    }
+  ],
+  "escrevendo": [
+    {
+      "tag": "editor",
+      "ponto": "mao",
+      "deslocamento": [
+        -14,
+        13
+      ]
+    }
+  ],
+  "investigando": [
+    {
+      "tag": "lupa",
+      "ponto": "mao",
+      "deslocamento": [
+        0,
+        0
+      ]
+    }
+  ],
+  "internet": [
+    {
+      "tag": "antena",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        0
+      ]
+    }
+  ],
+  "organizando": [
+    {
+      "tag": "papeis",
+      "ponto": "mao",
+      "deslocamento": [
+        3,
+        3
+      ]
+    }
+  ],
+  "alerta": [
+    {
+      "tag": "lampada",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -7
+      ]
+    }
+  ],
+  "sonolento": [
+    {
+      "tag": "zzz",
+      "ponto": "cabeca",
+      "deslocamento": [
+        9,
+        -4
+      ]
+    }
+  ],
+  "dormindo": [
+    {
+      "tag": "zzz",
+      "ponto": "cabeca",
+      "deslocamento": [
+        9,
+        10
+      ]
+    }
+  ],
+  "feliz": [
+    {
+      "tag": "confete",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        6
+      ]
+    }
+  ],
+  "tropeco": [
+    {
+      "tag": "fumaca",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        20
+      ]
+    }
+  ],
+  "erro": [
+    {
+      "tag": "nuvem",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -3
+      ]
+    }
+  ],
+  "susto": [
+    {
+      "tag": "exclamacao",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -6
+      ]
+    }
+  ]
+}

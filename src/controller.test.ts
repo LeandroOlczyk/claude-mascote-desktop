@@ -1,0 +1,502 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { BubbleOptions } from "./bubble";
+import { CATALOG_STEP_MS } from "./catalog";
+import { type BubbleView, FOCUS_FAILED_MESSAGE, LAMP_CLICK_COOLDOWN_MS, NOTHING_YET_MESSAGE, PetController, type PetView } from "./controller";
+import { SLEEPING_HINT, WORK_BUBBLE_GAP_MS, WORK_BUBBLE_MS } from "./presentation";
+import type { Scheduler } from "./sprite";
+import { type AnimName, ANIM_CATALOG, type ClaudeEvent, PetMachine } from "./stateMachine";
+
+const SLEEP = 5 * 60_000;
+const DROWSY = 60_000;
+
+class FakeScheduler implements Scheduler {
+  private next = 1;
+  private readonly pending = new Map<number, () => void>();
+
+  setTimeout(callback: () => void): number {
+    const handle = this.next++;
+    this.pending.set(handle, callback);
+    return handle;
+  }
+
+  clearTimeout(handle: number): void {
+    this.pending.delete(handle);
+  }
+
+  get count(): number {
+    return this.pending.size;
+  }
+
+  fire(): void {
+    const [handle, callback] = [...this.pending][0] ?? [];
+    if (handle === undefined || callback === undefined) throw new Error("Nenhum timer pendente");
+    this.pending.delete(handle);
+    callback();
+  }
+}
+
+interface Shown {
+  message: string | null;
+  options: BubbleOptions;
+}
+
+let clock: number;
+let calls: string[];
+let bubbles: Shown[];
+let scheduler: FakeScheduler;
+let focus: ReturnType<typeof vi.fn<(project: string | null) => Promise<boolean>>>;
+let machine: PetMachine;
+let pet: PetController;
+
+const view: PetView = {
+  play: (anim) => calls.push(`play:${anim}`),
+  setLoop: (anim) => calls.push(`loop:${anim}`),
+  playIntro: (intro, then) => calls.push(`intro:${intro}>${then}`),
+  tagFor: (anim) => `tag_${anim}`,
+};
+const bubble: BubbleView = { show: (message, options) => bubbles.push({ message, options }) };
+
+const lastBubble = (): Shown | undefined => bubbles[bubbles.length - 1];
+
+function event(name: string, extra: Partial<ClaudeEvent> = {}): ClaudeEvent {
+  return { sessionId: "s1", event: name, toolName: null, detail: null, notificationType: null, receivedAt: clock, ...extra };
+}
+
+beforeEach(() => {
+  clock = 1_000_000;
+  calls = [];
+  bubbles = [];
+  scheduler = new FakeScheduler();
+  focus = vi.fn(() => Promise.resolve(true));
+  machine = new PetMachine({}, () => clock);
+  pet = new PetController(machine, view, bubble, { focusWaitingWindow: focus }, scheduler, () => clock);
+  pet.start();
+  calls.length = 0;
+  bubbles.length = 0;
+});
+
+describe("eventos do Claude Code", () => {
+  it("toca a animação e mostra o balão", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    expect(calls).toEqual(["play:martelando"]);
+    expect(lastBubble()).toEqual({ message: "Rodando ls", options: expect.objectContaining({ sticky: false, announce: false }) });
+  });
+
+  it("intro toca uma vez e depois o loop", () => {
+    pet.handleEvent(event("SessionStart", { detail: "app" }));
+    expect(calls).toEqual(["intro:acenar>ocioso"]);
+  });
+
+  it("evento sem mudança não toca nem mexe no balão", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    calls.length = 0;
+    bubbles.length = 0;
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    expect(calls).toEqual([]);
+    expect(bubbles).toEqual([]);
+  });
+
+  it("lâmpada: balão fixo e anunciado", () => {
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
+    expect(calls).toEqual(["play:alerta"]);
+    expect(lastBubble()?.options).toEqual(expect.objectContaining({ sticky: true, announce: true }));
+  });
+
+  it("tick avança os timers da máquina", () => {
+    pet.handleEvent(event("Stop"));
+    calls.length = 0;
+    clock += 3_000;
+    pet.tick();
+    expect(calls).toEqual(["play:ocioso"]);
+  });
+});
+
+describe("balão desligado e não perturbe", () => {
+  it("balão desligado: a animação continua, sem balão nem anúncio", () => {
+    pet.setPrefs({ balao: false, naoPerturbe: false });
+    bubbles.length = 0;
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
+    expect(calls).toEqual(["play:alerta"]);
+    expect(lastBubble()).toEqual({ message: null, options: expect.objectContaining({ sticky: false, announce: false }) });
+  });
+
+  it("não perturbe: sem balão e sem intros; a lâmpada continua acendendo", () => {
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    bubbles.length = 0;
+    pet.handleEvent(event("SessionStart"));
+    pet.handleEvent(event("PostToolUseFailure", { detail: "x" }));
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash" }));
+    expect(calls.filter((call) => call.startsWith("intro"))).toEqual([]);
+    expect(calls[calls.length - 1]).toBe("play:alerta");
+    expect(bubbles.every((shown) => shown.message === null && !shown.options.announce)).toBe(true);
+  });
+
+  it("ligar o não perturbe esconde o balão que está na tela", () => {
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash" }));
+    bubbles.length = 0;
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    expect(lastBubble()?.message).toBeNull();
+  });
+
+  it("desligar o não perturbe com a lâmpada acesa traz o balão da lâmpada de volta", () => {
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
+    bubbles.length = 0;
+    pet.setPrefs({ balao: true, naoPerturbe: false });
+    expect(lastBubble()).toEqual({
+      message: "Preciso da sua aprovação para rodar rm x",
+      options: expect.objectContaining({ sticky: true, announce: false }),
+    });
+  });
+
+  it("avisos do próprio app aparecem mesmo assim", () => {
+    pet.setPrefs({ balao: false, naoPerturbe: true });
+    pet.notice("Porta 47823 em uso.", { error: true });
+    expect(lastBubble()).toEqual({ message: "Porta 47823 em uso.", options: { sticky: true, announce: false } });
+    pet.notice("Hooks reinstalados.", { error: false });
+    expect(lastBubble()).toEqual({ message: "Hooks reinstalados.", options: { sticky: false, announce: false } });
+  });
+
+  it("avisos de erro vão para o leitor de tela fora do não perturbe", () => {
+    pet.notice("Não consegui abrir.", { error: true });
+    expect(lastBubble()?.options).toEqual({ sticky: true, announce: true });
+  });
+
+  it("balão desligado: o clique ainda mostra a última mensagem (pedido do usuário)", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    pet.setPrefs({ balao: false, naoPerturbe: false });
+    calls.length = 0;
+    bubbles.length = 0;
+    pet.click();
+    expect(calls).toEqual(["intro:pulo>martelando"]);
+    expect(lastBubble()).toEqual({ message: "Rodando ls", options: expect.objectContaining({ announce: false }) });
+  });
+
+  it("não perturbe: o clique pula, mas sem balão", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    calls.length = 0;
+    bubbles.length = 0;
+    pet.click();
+    expect(calls).toEqual(["intro:pulo>martelando"]);
+    expect(lastBubble()?.message).toBeNull();
+  });
+
+  it("mudar outra configuração (mesmas preferências) não reanuncia a lâmpada", () => {
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash" }));
+    bubbles.length = 0;
+    pet.setPrefs({ balao: true, naoPerturbe: false });
+    pet.setSleepMinutes(10);
+    expect(bubbles).toEqual([]);
+  });
+});
+
+describe("clique", () => {
+  it("pula e mostra a última mensagem", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Edit", detail: "src/app.ts" }));
+    calls.length = 0;
+    pet.click();
+    expect(calls).toEqual(["intro:pulo>escrevendo"]);
+    expect(lastBubble()?.message).toBe("Editando src/app.ts");
+  });
+
+  it("sem nada recebido ainda, explica", () => {
+    pet.click();
+    expect(calls).toEqual(["intro:pulo>ocioso"]);
+    expect(lastBubble()?.message).toBe(NOTHING_YET_MESSAGE);
+  });
+
+  it("dormindo ou sonolento o clique não pula: o balão explica que só o duplo clique acorda", () => {
+    clock += SLEEP;
+    pet.tick();
+    calls.length = 0;
+    bubbles.length = 0;
+    pet.click();
+    clock += DROWSY;
+    pet.tick();
+    calls.length = 0;
+    pet.click();
+    expect(calls).toEqual([]);
+    expect(bubbles.map((shown) => shown.message)).toContain(SLEEPING_HINT);
+    expect(lastBubble()).toEqual({ message: SLEEPING_HINT, options: expect.objectContaining({ announce: false, sticky: false }) });
+  });
+
+  it("não perturbe: dormindo, o clique não fala nada", () => {
+    clock += SLEEP;
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    bubbles.length = 0;
+    pet.click();
+    expect(lastBubble()?.message).toBeNull();
+  });
+
+  it("com a lâmpada traz a janela do projeto e não pula nem mexe no balão", async () => {
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", project: "meu-app" }));
+    calls.length = 0;
+    bubbles.length = 0;
+    pet.click();
+    await Promise.resolve();
+    expect(focus).toHaveBeenCalledWith("meu-app");
+    expect(calls).toEqual([]);
+    expect(bubbles).toEqual([]);
+  });
+
+  it("lâmpada sem projeto manda null", () => {
+    pet.handleEvent(event("PermissionRequest"));
+    pet.click();
+    expect(focus).toHaveBeenCalledWith(null);
+  });
+
+  it("janela não encontrada: avisa o que fazer e mantém a lâmpada", async () => {
+    focus.mockResolvedValue(false);
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
+    pet.click();
+    await vi.waitFor(() => expect(bubbles.length).toBeGreaterThan(1));
+    expect(lastBubble()).toEqual({
+      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para rodar rm x`,
+      options: { sticky: true, announce: true },
+    });
+    expect(machine.current().state).toBe("lampada");
+  });
+
+  it("duplo clique na lâmpada chama o Rust uma vez só e não mostra aviso falso", async () => {
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
+    const before = bubbles.length;
+    pet.click();
+    clock += 300;
+    pet.click();
+    await Promise.resolve();
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(bubbles.slice(before).some((b) => b.message?.includes(FOCUS_FAILED_MESSAGE))).toBe(false);
+    clock += LAMP_CLICK_COOLDOWN_MS;
+    pet.click();
+    expect(focus).toHaveBeenCalledTimes(2);
+  });
+
+  it("falha ao chamar o Rust também avisa", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    focus.mockRejectedValue(new Error("falhou"));
+    pet.handleEvent(event("PermissionRequest"));
+    pet.click();
+    await vi.waitFor(() => expect(lastBubble()?.message).toContain(FOCUS_FAILED_MESSAGE));
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+});
+
+describe("duplo clique", () => {
+  it("dormindo: espreguiça e volta a ocioso", () => {
+    clock += SLEEP + DROWSY;
+    pet.tick();
+    calls.length = 0;
+    pet.doubleClick();
+    expect(calls).toEqual(["intro:espreguicar>ocioso"]);
+  });
+
+  it("acordado não faz nada", () => {
+    pet.doubleClick();
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("olhar e arrastar", () => {
+  it("olha para o lado do cursor só em ocioso, sem cortar a intro", () => {
+    pet.setGaze("olhar_direita");
+    expect(calls).toEqual(["loop:olhar_direita"]);
+    pet.setGaze(null);
+    expect(calls).toEqual(["loop:olhar_direita", "loop:ocioso"]);
+  });
+
+  it("repetir o mesmo olhar não toca de novo", () => {
+    pet.setGaze("olhar_esquerda");
+    pet.setGaze("olhar_esquerda");
+    expect(calls).toEqual(["loop:olhar_esquerda"]);
+  });
+
+  it("trabalhando não olha para o cursor", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    calls.length = 0;
+    pet.setGaze("olhar_direita");
+    expect(calls).toEqual([]);
+  });
+
+  it("um evento em ocioso mantém o olhar", () => {
+    pet.setGaze("olhar_direita");
+    calls.length = 0;
+    pet.handleEvent(event("Interrupt"));
+    expect(calls).toEqual(["intro:susto>olhar_direita"]);
+  });
+
+  it("pendurado enquanto arrasta e volta depois", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    calls.length = 0;
+    pet.setDragging(true);
+    pet.setDragging(true);
+    pet.setDragging(false);
+    expect(calls).toEqual(["play:pendurado", "loop:martelando"]);
+  });
+
+  it("evento durante o arrasto não tira o pendurado nem toca intro", () => {
+    pet.setDragging(true);
+    calls.length = 0;
+    pet.handleEvent(event("PostToolUseFailure"));
+    expect(calls).toEqual(["play:pendurado"]);
+  });
+
+  it("olhar durante o arrasto não troca a animação", () => {
+    pet.setDragging(true);
+    calls.length = 0;
+    pet.setGaze("olhar_direita");
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("minutos até dormir", () => {
+  it("vale na hora e já mostra o resultado", () => {
+    pet.handleEvent(event("SessionStart"));
+    calls.length = 0;
+    clock += 60_000;
+    pet.setSleepMinutes(1);
+    expect(calls).toEqual(["play:sonolento"]);
+  });
+});
+
+describe("Ver todas as animações", () => {
+  const played = (): string[] => calls.filter((call) => call.startsWith("play:"));
+
+  it("toca cada animação do catálogo por 2 s, com o nome no balão, e volta ao estado atual", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    calls.length = 0;
+    bubbles.length = 0;
+    pet.startCatalog();
+    for (let i = 1; i < ANIM_CATALOG.length; i++) scheduler.fire();
+    clock += WORK_BUBBLE_GAP_MS;
+    expect(played()).toEqual(ANIM_CATALOG.map((anim) => `play:${anim}`));
+    expect(bubbles[0]?.message).toBe("ocioso (tag_ocioso)");
+    expect(bubbles[22]?.message).toBe("pulo (tag_pulo)");
+    scheduler.fire();
+    expect(calls[calls.length - 1]).toBe("play:martelando");
+    expect(lastBubble()?.message).toBe("Rodando ls");
+    expect(scheduler.count).toBe(0);
+  });
+
+  it("um evento do Claude Code encerra a demonstração", () => {
+    pet.startCatalog();
+    scheduler.fire();
+    expect(scheduler.count).toBe(1);
+    calls.length = 0;
+    pet.handleEvent(event("PreToolUse", { toolName: "Read", detail: "a.ts" }));
+    expect(calls).toEqual(["play:investigando"]);
+    expect(scheduler.count).toBe(0);
+  });
+
+  it("evento que não muda nada ainda assim tira o mascote da demonstração", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    pet.startCatalog();
+    calls.length = 0;
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    expect(calls).toEqual(["play:martelando"]);
+  });
+
+  it("durante a demonstração tick, duplo clique e olhar não interferem", () => {
+    pet.startCatalog();
+    calls.length = 0;
+    clock += CATALOG_STEP_MS * 100;
+    pet.tick();
+    pet.doubleClick();
+    pet.setGaze("olhar_direita");
+    expect(calls).toEqual([]);
+  });
+
+  it("um clique no corpo encerra a demonstração e volta ao estado atual", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    pet.startCatalog();
+    scheduler.fire();
+    calls.length = 0;
+    clock += WORK_BUBBLE_GAP_MS;
+    pet.click();
+    expect(calls).toEqual(["play:martelando"]);
+    expect(scheduler.count).toBe(0);
+    expect(lastBubble()?.message).toBe("Rodando ls");
+  });
+
+  it("funciona com o balão desligado: o nome da animação é o ponto da demonstração", () => {
+    pet.setPrefs({ balao: false, naoPerturbe: true });
+    bubbles.length = 0;
+    pet.startCatalog();
+    expect(bubbles[0]?.message).toContain("ocioso");
+  });
+
+  it("iniciar de novo recomeça sem acumular timers", () => {
+    pet.startCatalog();
+    scheduler.fire();
+    pet.startCatalog();
+    expect(scheduler.count).toBe(1);
+    expect(lastBubble()?.message).toBe("ocioso (tag_ocioso)");
+  });
+});
+
+describe("falha ao tocar", () => {
+  it("a skin sem a animação não derruba o controlador", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const broken: PetView = {
+      ...view,
+      play: (anim: AnimName) => {
+        throw new Error(`sem ${anim}`);
+      },
+    };
+    const other = new PetController(machine, broken, bubble, { focusWaitingWindow: focus }, scheduler, () => clock);
+    expect(() => other.handleEvent(event("Stop"))).not.toThrow();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
+  });
+});
+
+describe("balões de trabalho", () => {
+  const work = (detail: string) => pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail }));
+
+  it("somem em 3 s", () => {
+    work("ls");
+    expect(lastBubble()).toEqual({ message: "Rodando ls", options: expect.objectContaining({ ttlMs: WORK_BUBBLE_MS, sticky: false }) });
+    expect(WORK_BUBBLE_MS).toBe(3_000);
+  });
+
+  it("aparecem no máximo um a cada 10 s; a animação continua mudando", () => {
+    work("a");
+    clock += 1_000;
+    work("b");
+    expect(bubbles.map((shown) => shown.message)).toEqual(["Rodando a", null]);
+    clock += WORK_BUBBLE_GAP_MS - 1_000;
+    work("c");
+    expect(lastBubble()?.message).toBe("Rodando c");
+  });
+
+  it("pensando também é espaçado", () => {
+    pet.handleEvent(event("UserPromptSubmit"));
+    clock += 2_000;
+    pet.handleEvent(event("PreToolUse", { toolName: "Read", detail: "x" }));
+    expect(bubbles.map((shown) => shown.message)).toEqual(["Lendo seu pedido...", null]);
+  });
+
+  it("lâmpada, erro e comemorando não mudam: aparecem na hora, com o tempo de sempre", () => {
+    work("a");
+    clock += 1_000;
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
+    expect(lastBubble()?.message).toBe("Preciso da sua aprovação para rodar rm x");
+    expect(lastBubble()?.options).toMatchObject({ sticky: true, announce: true });
+    expect(lastBubble()?.options.ttlMs).toBeUndefined();
+    pet.handleEvent(event("StopFailure", { detail: "limite" }));
+    expect(lastBubble()?.message).toBe("Deu erro: limite");
+    expect(lastBubble()?.options.ttlMs).toBeUndefined();
+    pet.handleEvent(event("Stop"));
+    expect(lastBubble()?.message).toBe("Pronto!");
+    expect(lastBubble()?.options.ttlMs).toBeUndefined();
+  });
+
+  it("o clique mostra a última mensagem mesmo dentro do intervalo", () => {
+    work("a");
+    clock += 1_000;
+    work("b");
+    pet.click();
+    expect(lastBubble()?.message).toBe("Rodando b");
+  });
+});

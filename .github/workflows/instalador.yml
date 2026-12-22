@@ -1,0 +1,128 @@
+name: Instalador
+
+# Gera o instalador do ClaudePet (ClaudePet_<versão>_x64-setup.exe).
+# - Tag "vX.Y.Z" enviada ao GitHub: testa, gera o instalador e cria uma Release em RASCUNHO.
+# - Execução manual (Actions -> Instalador -> Run workflow): testa e gera o instalador como artefato.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+# Por padrão o token só lê. Só o job "release" (que não roda código do projeto) pode escrever.
+permissions:
+  contents: read
+
+concurrency:
+  group: instalador-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  instalador:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v7
+        with:
+          # O token não fica guardado no git, longe dos scripts do npm, dos testes e do build.
+          persist-credentials: false
+
+      # Confere antes de tudo, para falhar logo: o instalador usa a versão do tauri.conf.json,
+      # e a tag precisa ser igual a ela.
+      - name: Conferir a versão da tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $tagVersion = $env:TAG_NAME.Substring(1)
+          $confVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($tagVersion -ne $confVersion) {
+            Write-Error "A tag $env:TAG_NAME não bate com a versão do app ($confVersion). Troque 'version' em src-tauri/tauri.conf.json (e no Cargo.toml e no package.json), faça o commit e crie a tag de novo."
+            exit 1
+          }
+          Write-Host "Versão $confVersion confere com a tag."
+
+      - name: Instalar o Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Instalar o Rust (stable, msvc)
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Instalar as dependências
+        run: npm ci
+
+      - name: Testes do front-end e das skins
+        run: npm test
+
+      # O Rust embute o front-end (dist/) ao compilar: ele precisa existir antes do cargo test.
+      - name: Gerar o front-end
+        run: npm run build
+
+      - name: Testes do Rust
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Gerar o instalador
+        run: npm run tauri build -- --ci
+
+      - name: Localizar o instalador
+        id: setup
+        run: |
+          $files = @(Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($files.Count -ne 1) {
+            Write-Error "Esperava 1 instalador (*-setup.exe) e encontrei $($files.Count)."
+            exit 1
+          }
+          "path=$($files[0].FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Guardar o instalador como artefato
+        uses: actions/upload-artifact@v7
+        with:
+          name: ClaudePet-instalador
+          path: ${{ steps.setup.outputs.path }}
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    # Só em tag: pega o instalador do job acima e cria a Release em rascunho.
+    needs: instalador
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar o instalador gerado
+        uses: actions/download-artifact@v8
+        with:
+          name: ClaudePet-instalador
+          path: instalador
+
+      - name: Criar a Release em rascunho
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $files = @(Get-ChildItem -Path instalador -Filter '*-setup.exe' -File)
+          if ($files.Count -ne 1) {
+            Write-Error "Esperava 1 instalador (*-setup.exe) no artefato e encontrei $($files.Count)."
+            exit 1
+          }
+          gh release create $env:TAG_NAME $files[0].FullName --draft --verify-tag --title "ClaudePet $env:TAG_NAME" --generate-notes
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Não consegui criar a Release. Veja se já existe uma Release com a tag $env:TAG_NAME."
+            exit 1
+          }

@@ -20,6 +20,10 @@ URL (WebFetch), descrição (Task), mensagem (Notification) ou erro (PostToolUse
 .PARAMETER Session
 Identificador da sessão. Padrão: teste.
 
+.PARAMETER Cwd
+Pasta do projeto enviada no campo cwd (o mascote usa o nome da última pasta para achar a janela que
+espera sua resposta). Padrão: a pasta atual.
+
 .PARAMETER NotificationType
 Tipo da notificação, usado só no evento Notification (por exemplo permission_prompt ou idle_prompt).
 
@@ -27,7 +31,8 @@ Tipo da notificação, usado só no evento Notification (por exemplo permission_
 Porta do ClaudePet (1024 a 65535). Padrão: o campo "porta" de %APPDATA%\ClaudePet\config.json; sem ele, 47823.
 
 .PARAMETER Demo
-Percorre uma sequência de todos os estados, com pausas de 3 segundos.
+Percorre uma sequência com todos os eventos e as ferramentas que têm animação própria, com pausas
+de 3 segundos.
 
 .EXAMPLE
 powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm test"
@@ -35,6 +40,10 @@ powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm 
 .EXAMPLE
 powershell -File tools/send-event.ps1 -Event Notification -NotificationType permission_prompt
 # O balão mostra uma frase fixa do tipo da notificação; o -Detail não vira o texto do balão.
+
+.EXAMPLE
+powershell -File tools/send-event.ps1 -Event PermissionRequest -Tool Bash -Detail "rm -rf build" -Cwd C:\projetos\meu-app
+# A lâmpada acende; clicar nela traz a janela cujo título contém "meu-app".
 
 .EXAMPLE
 powershell -File tools/send-event.ps1 -Demo -Port 47823
@@ -49,6 +58,7 @@ param(
     [string]$Tool = 'Bash',
     [string]$Detail = '',
     [string]$Session = 'teste',
+    [string]$Cwd = (Get-Location).Path,
     [string]$NotificationType = '',
     [ValidateRange(1024, 65535)]
     [int]$Port,
@@ -67,12 +77,15 @@ $CampoDaFerramenta = @{
     Bash      = 'command'
     Edit      = 'file_path'
     Write     = 'file_path'
+    MultiEdit = 'file_path'
+    NotebookEdit = 'notebook_path'
     Read      = 'file_path'
     Grep      = 'pattern'
     Glob      = 'pattern'
     WebSearch = 'query'
     WebFetch  = 'url'
     Task      = 'description'
+    Agent     = 'description'
 }
 
 # Porta gravada pelo ClaudePet em %APPDATA%\ClaudePet\config.json. Ausente ou inválida: porta padrão.
@@ -96,11 +109,11 @@ function New-ToolInput([string]$Ferramenta, [string]$Texto) {
     return @{ $campo = $Texto }
 }
 
-function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [string]$Sessao, [string]$TipoNotificacao) {
+function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [string]$Sessao, [string]$TipoNotificacao, [string]$Pasta) {
     $payload = [ordered]@{
         session_id      = $Sessao
         hook_event_name = $NomeEvento
-        cwd             = (Get-Location).Path
+        cwd             = $Pasta
     }
     if ($EventosComFerramenta -contains $NomeEvento) {
         $payload.tool_name = $Ferramenta
@@ -122,7 +135,7 @@ function Write-FalhaEExit([string]$Mensagem) {
 }
 
 function Send-Evento([hashtable]$Parametros) {
-    $payload = New-Payload $Parametros.Event $Parametros.Tool $Parametros.Detail $Parametros.Session $Parametros.NotificationType
+    $payload = New-Payload $Parametros.Event $Parametros.Tool $Parametros.Detail $Parametros.Session $Parametros.NotificationType $Parametros.Cwd
     $corpo = [System.Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Depth 5 -Compress))
     $uri = "http://127.0.0.1:$($Parametros.Port)/event"
     try {
@@ -142,14 +155,20 @@ function Get-SequenciaDemo {
         @{ Event = 'SessionStart' },
         @{ Event = 'UserPromptSubmit'; Detail = 'Corrija o bug do login' },
         @{ Event = 'PreToolUse'; Tool = 'Read'; Detail = 'src/login.ts' },
+        @{ Event = 'PreToolUse'; Tool = 'Grep'; Detail = 'function login' },
+        @{ Event = 'PreToolUse'; Tool = 'WebSearch'; Detail = 'erro 401 no login' },
         @{ Event = 'PreToolUse'; Tool = 'Bash'; Detail = 'npm test' },
         @{ Event = 'PostToolUseFailure'; Tool = 'Bash'; Detail = 'npm test falhou com código 1' },
         @{ Event = 'PermissionRequest'; Tool = 'Bash'; Detail = 'rm -rf build' },
         @{ Event = 'Notification'; NotificationType = 'permission_prompt'; Detail = 'Claude precisa da sua permissão' },
         @{ Event = 'PreToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
         @{ Event = 'PostToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
+        @{ Event = 'PreToolUse'; Tool = 'Task'; Detail = 'Revisar os testes' },
         @{ Event = 'SubagentStart' },
         @{ Event = 'SubagentStop' },
+        @{ Event = 'PreCompact' },
+        @{ Event = 'Interrupt' },
+        @{ Event = 'StopFailure'; Detail = 'Limite de uso atingido' },
         @{ Event = 'Stop' },
         @{ Event = 'SessionEnd' }
     )
@@ -174,6 +193,7 @@ $base = @{
     Detail           = $Detail
     Session          = $Session
     NotificationType = $NotificationType
+    Cwd              = $Cwd
     Port             = $Port
 }
 

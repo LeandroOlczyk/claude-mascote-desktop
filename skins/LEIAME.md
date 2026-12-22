@@ -1,0 +1,75 @@
+# Como fazer uma skin para o ClaudePet
+
+Uma skin é uma pasta com três arquivos. Para instalar, copie a pasta para `%APPDATA%\ClaudePet\skins\<nome>` e escolha o personagem no menu da bandeja (ou no botão direito do mascote).
+
+```
+%APPDATA%\ClaudePet\skins\meu-bicho\
+  skin.json    # o manifesto (abaixo)
+  sheet.json   # exportado do Aseprite
+  sheet.png    # exportado do Aseprite
+```
+
+- O nome da pasta segue `^[a-z0-9][a-z0-9_-]{0,39}$`. Pastas que começam com `_` são reservadas (como `_comum`) e não aparecem como personagem.
+- Se existir uma skin com o mesmo nome no instalador e em `%APPDATA%`, vale a do usuário.
+- Limites: 1 MB por JSON e 8 MB para o PNG. Links simbólicos e junções são recusados.
+- A skin `claude` (em `skins/claude`) é gerada por `npm run gen:sprite` (`tools/gen-sprite.mjs`) e serve de exemplo.
+
+## skin.json
+
+```json
+{
+  "nome": "Meu bicho",
+  "quadro": [48, 48],
+  "escala": 3,
+  "fps": 8,
+  "cabeca": [24, 26],
+  "mao": [38, 33],
+  "tags": { "ocioso": "idle", "trabalhando": "work", "alerta": "alert", "dormindo": "sleep", "feliz": "happy" }
+}
+```
+
+- `quadro`: largura e altura de um quadro do corpo, em pixels.
+- `escala` (opcional): tamanho sugerido; o que vale é o escolhido na bandeja (2×, 3× ou 4×).
+- `fps`: velocidade dos quadros que não têm `duration` no `sheet.json`.
+- `cabeca`: o topo da cabeça, no centro, onde ficam a lâmpada, o "Zzz", a antena etc.
+- `mao`: a mão que segura o notebook (terminal e editor), a lupa e os papéis.
+- Os dois pontos são `[x, y]` em pixels do quadro, a partir do canto superior esquerdo, e precisam estar dentro do quadro.
+- `tags`: animação lógica → nome da tag no Aseprite.
+
+## Exportar do Aseprite
+
+`File > Export Sprite Sheet`, aba Layout: *Sheet Type* qualquer; aba Output: marque **JSON Data** com formato **Array**, **Meta: Tags** e salve como `sheet.json`; o PNG deve se chamar `sheet.png` (o nome em `meta.image` é ignorado). Cada animação é uma tag, e a `duration` de cada quadro (em ms) vale. Quadros parados com duração longa (500 a 1500 ms) gastam menos CPU. Tags com 4 a 8 quadros ficam bem.
+
+Na aba Sprite/Borders, deixe **desmarcados** *Trim Sprite*, *Trim Cels*, *Border Padding*, *Spacing* e *Inner Padding*: o mascote usa o retângulo `frame` de cada quadro como está, e com o corte automático os quadros ficariam desalinhados.
+
+Limites para o app aceitar a skin: quadro de até 256×256, imagem de até 4096×4096, `duration` de pelo menos 16 ms e `fps` de 1 a 60.
+
+## Animações
+
+Obrigatórias: `ocioso`, `trabalhando`, `alerta`, `dormindo`, `feliz`.
+
+As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
+
+| Animação | Quando | Se faltar, usa |
+|---|---|---|
+| pensando, martelando, escrevendo, investigando, internet, ajudantes, organizando | prompt, Bash (**martelando é o Bash**), Edit/Write (escrevendo), Read/Grep (investigando), web, subagentes, compactação | trabalhando |
+| tropeco, erro, susto | falha de ferramenta, falha do Claude, interrupção | alerta |
+| sonolento | alguns minutos sem eventos | dormindo |
+| acenar, tchau | início e fim da sessão | feliz |
+| espreguicar, olhar_esquerda, olhar_direita | acordar; cursor perto, de um lado | ocioso |
+| pendurado | enquanto o usuário arrasta o mascote | susto |
+| pulo | clique no corpo | feliz |
+
+## Objetos (`skins/_comum`)
+
+Engrenagens (e `engrenagens_lento`, usada em "pensando"), terminal (martelando, o Bash), editor (escrevendo), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem e exclamação são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada e as engrenagens aparecem sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo. Os ajudantes são cópias do corpo (tag de `trabalhando`) em metade da escala.
+
+- `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 2 a 6 quadros de no máximo 24×24 (cada objeto pode ter o seu tamanho).
+- `_comum/objetos.json`: `{ "<animação lógica>": [ { "tag": "terminal", "ponto": "mao", "deslocamento": [dx, dy] } ] }`, com `ponto` igual a `"cabeca"` ou `"mao"`.
+- Convenção: a âncora do objeto é o **centro da base do quadro do objeto** (`x = largura / 2`, `y = altura`). Ela fica em `ponto + deslocamento`, em pixels da skin antes da escala, relativos ao canto superior esquerdo do quadro do corpo. Mantenha os objetos dentro do quadro do corpo.
+
+## Testar
+
+1. Depois de copiar a pasta, **feche o ClaudePet (bandeja > Sair) e abra de novo**: a lista de personagens do menu é montada quando o app abre.
+2. Escolha o personagem em bandeja > **Personagem**. Se algo estiver errado na skin, o mascote volta para o Claude e o balão diz o motivo (ex.: falta a tag de `ocioso`). Rodando em desenvolvimento (`npm run tauri dev`), o detalhe completo aparece no console.
+3. Menu da bandeja > **Ver todas as animações**: toca cada animação por cerca de 2 s, com o nome no balão (clique no mascote para parar). Confira os objetos nos pontos `cabeca` e `mao`, o 2×, o 3× e o 4×.

@@ -1,0 +1,145 @@
+// Confere a arte gerada: skins/claude (catálogo de animações) e skins/_comum (objetos compartilhados).
+// Autocontido: não importa nada de src/. Rodar com `node --test tools/skin-claude.test.mjs`.
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SKINS = join(dirname(fileURLToPath(import.meta.url)), '..', 'skins');
+
+// Animação lógica → tag do Aseprite, como o catálogo da ficha da Fase 2.
+const TAGS_ESPERADAS = {
+  ocioso: 'idle',
+  olhar_esquerda: 'look_left',
+  olhar_direita: 'look_right',
+  acenar: 'wave',
+  pensando: 'think',
+  trabalhando: 'work',
+  martelando: 'work_bash',
+  escrevendo: 'work_write',
+  investigando: 'work_search',
+  internet: 'work_web',
+  ajudantes: 'helpers',
+  organizando: 'compact',
+  alerta: 'alert',
+  feliz: 'happy',
+  tropeco: 'stumble',
+  erro: 'error',
+  susto: 'startle',
+  sonolento: 'drowsy',
+  dormindo: 'sleep',
+  espreguicar: 'stretch',
+  tchau: 'bye',
+  pendurado: 'dangle',
+  pulo: 'jump',
+};
+
+const MAXIMO_OBJETO = 24;
+const PONTOS_VALIDOS = ['cabeca', 'mao'];
+
+const lerJson = (...partes) => JSON.parse(readFileSync(join(SKINS, ...partes), 'utf8'));
+
+// Largura e altura vêm do IHDR (logo depois da assinatura de 8 bytes e do tamanho/tipo do bloco).
+function tamanhoDoPng(...partes) {
+  const bytes = readFileSync(join(SKINS, ...partes));
+  assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'assinatura PNG');
+  assert.equal(bytes.toString('ascii', 12, 16), 'IHDR');
+  return { w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20) };
+}
+
+const quadrosDaTag = (sheet, tag) => sheet.frames.slice(tag.from, tag.to + 1);
+const tagPorNome = (sheet, nome) => sheet.meta.frameTags.find((t) => t.name === nome);
+
+function assertDentro(frame, limite, descricao) {
+  const { x, y, w, h } = frame.frame;
+  assert.ok(x >= 0 && y >= 0 && x + w <= limite.w && y + h <= limite.h, `${descricao}: quadro fora de ${limite.w}×${limite.h}`);
+}
+
+describe('skins/claude', () => {
+  const skin = lerJson('claude', 'skin.json');
+  const sheet = lerJson('claude', 'sheet.json');
+  const png = tamanhoDoPng('claude', 'sheet.png');
+  const [largura, altura] = skin.quadro;
+
+  test('cada animação lógica aponta para a própria tag', () => {
+    assert.deepEqual(skin.tags, TAGS_ESPERADAS);
+  });
+
+  test('o tamanho da folha do sheet.json é o do PNG', () => {
+    assert.deepEqual(sheet.meta.size, png);
+  });
+
+  for (const [logica, nome] of Object.entries(TAGS_ESPERADAS)) {
+    test(`tag ${nome} (${logica}): 4 a 8 quadros do tamanho do corpo, dentro da imagem`, () => {
+      const tag = tagPorNome(sheet, nome);
+      assert.ok(tag, `a tag ${nome} não existe no sheet.json`);
+      const quadros = quadrosDaTag(sheet, tag);
+      assert.ok(quadros.length >= 4 && quadros.length <= 8, `${quadros.length} quadros`);
+      for (const quadro of quadros) {
+        assert.deepEqual([quadro.frame.w, quadro.frame.h], [largura, altura]);
+        assert.ok(Number.isInteger(quadro.duration) && quadro.duration > 0, 'duration em ms');
+        assertDentro(quadro, sheet.meta.size, nome);
+        assertDentro(quadro, png, nome);
+      }
+    });
+  }
+
+  test('cabeca e mao ficam dentro do quadro', () => {
+    for (const ponto of [skin.cabeca, skin.mao]) {
+      assert.ok(ponto[0] >= 0 && ponto[0] < largura && ponto[1] >= 0 && ponto[1] < altura, `ponto ${ponto}`);
+    }
+  });
+});
+
+describe('skins/_comum', () => {
+  const sheet = lerJson('_comum', 'sheet.json');
+  const objetos = lerJson('_comum', 'objetos.json');
+  const png = tamanhoDoPng('_comum', 'sheet.png');
+
+  test('o tamanho da folha do sheet.json é o do PNG', () => {
+    assert.deepEqual(sheet.meta.size, png);
+  });
+
+  test('objetos.json só cita animações lógicas do catálogo', () => {
+    for (const logica of Object.keys(objetos)) assert.ok(logica in TAGS_ESPERADAS, `animação desconhecida: ${logica}`);
+  });
+
+  test('trabalho usa engrenagens e o Bash usa o terminal', () => {
+    assert.equal(objetos.trabalhando[0].tag, 'engrenagens');
+    assert.equal(objetos.ajudantes[0].tag, 'engrenagens');
+    assert.equal(objetos.martelando[0].tag, 'terminal');
+    assert.equal(objetos.escrevendo[0].tag, 'editor');
+  });
+
+  test('cada tag do sheet.json tem de 2 a 6 quadros de até 24×24 dentro da imagem', () => {
+    for (const tag of sheet.meta.frameTags) {
+      const quadros = quadrosDaTag(sheet, tag);
+      assert.ok(quadros.length >= 2 && quadros.length <= 6, `${tag.name}: ${quadros.length} quadros`);
+      for (const quadro of quadros) {
+        assert.ok(quadro.frame.w <= MAXIMO_OBJETO && quadro.frame.h <= MAXIMO_OBJETO, `${tag.name}: quadro maior que 24×24`);
+        assert.ok(Number.isInteger(quadro.duration) && quadro.duration > 0, `${tag.name}: duration em ms`);
+        assertDentro(quadro, png, tag.name);
+      }
+    }
+  });
+
+  for (const [logica, lista] of Object.entries(objetos)) {
+    test(`${logica}: tags existentes, ponto válido e deslocamento inteiro`, () => {
+      assert.ok(Array.isArray(lista) && lista.length > 0);
+      for (const { tag, ponto, deslocamento } of lista) {
+        assert.ok(tagPorNome(sheet, tag), `a tag ${tag} não existe em _comum/sheet.json`);
+        assert.ok(PONTOS_VALIDOS.includes(ponto), `ponto inválido: ${ponto}`);
+        assert.ok(Array.isArray(deslocamento) && deslocamento.length === 2 && deslocamento.every(Number.isInteger));
+      }
+    });
+  }
+
+  test('os 13 objetos existem e todos são usados (nada sobrando em _comum)', () => {
+    const esperados = ['lampada', 'zzz', 'confete', 'fumaca', 'nuvem', 'engrenagens', 'engrenagens_lento', 'terminal', 'editor', 'lupa', 'antena', 'papeis', 'exclamacao'];
+    const nomes = sheet.meta.frameTags.map((t) => t.name);
+    assert.deepEqual([...nomes].sort(), [...esperados].sort());
+    const usados = new Set(Object.values(objetos).flatMap((lista) => lista.map((o) => o.tag)));
+    assert.deepEqual([...usados].sort(), [...esperados].sort());
+  });
+});

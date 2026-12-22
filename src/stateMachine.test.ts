@@ -9,6 +9,7 @@ import {
 } from "./stateMachine";
 
 const SLEEP = 5 * 60_000;
+const MINUTE = 60_000;
 const DROWSY = 60_000;
 
 let clock = 0;
@@ -97,18 +98,10 @@ describe("tabela de eventos", () => {
       intro: "tropeco",
       message: "Ops: exit 1",
     });
-    send("PostToolUseFailure");
-    expect(machine.errosSeguidos("s1")).toBe(2);
   });
 
   it("PostToolUseFailure sem animação anterior usa trabalhando", () => {
     expect(send("PostToolUseFailure").anim).toBe("trabalhando");
-  });
-
-  it("Stop zera os erros seguidos", () => {
-    send("PostToolUseFailure");
-    send("Stop");
-    expect(machine.errosSeguidos("s1")).toBe(0);
   });
 
   it("SubagentStop mantém a mensagem", () => {
@@ -165,10 +158,10 @@ describe("tabela de eventos", () => {
     expect(machine.current().state).toBe("ocioso");
   });
 
-  it("sessionId vazio vira default", () => {
-    send("PostToolUseFailure", { sessionId: "" });
-    send("PostToolUseFailure", { sessionId: "default" });
-    expect(machine.errosSeguidos("")).toBe(2);
+  it("sessionId vazio e \"default\" são a mesma sessão", () => {
+    send("PermissionRequest", { sessionId: "", project: "app" });
+    send("PostToolUse", { sessionId: "default" });
+    expect(machine.current().state).toBe("trabalhando");
   });
 });
 
@@ -336,36 +329,166 @@ describe("limpeza do mapa de sessões", () => {
   const SESSION_TTL = 30 * 60_000;
   const MAX_SESSIONS = 32;
 
+  /** Fim da sessão "z": só diz "Tchau!" se não restou nenhuma outra sessão no mapa. */
+  const lastSessionLeft = (): boolean => machine.handle(ev("SessionEnd", { sessionId: "z" }))?.message === "Tchau!";
+
   it("descarta a sessão sem eventos há mais de 30 min", () => {
     send("UserPromptSubmit", { sessionId: "a" });
     advance(SESSION_TTL + 1_000);
     machine.tick();
-    expect(machine.sessionCount()).toBe(0);
+    expect(lastSessionLeft()).toBe(true);
   });
 
   it("mantém a sessão com evento recente", () => {
     send("UserPromptSubmit", { sessionId: "a" });
     advance(SESSION_TTL - 1_000);
     machine.tick();
-    expect(machine.sessionCount()).toBe(1);
+    expect(lastSessionLeft()).toBe(false);
   });
 
-  it("guarda no máximo 32 sessões e descarta a mais antiga", () => {
-    for (let i = 0; i <= MAX_SESSIONS; i++) {
-      send("PostToolUseFailure", { sessionId: `s${i}`, detail: "x" });
+  it("guarda no máximo 32 sessões e descarta a mais antiga (a lâmpada dela some)", () => {
+    send("PermissionRequest", { sessionId: "s0", project: "velha" });
+    for (let i = 1; i <= MAX_SESSIONS; i++) {
       advance(1_000);
+      machine.handle(ev("UserPromptSubmit", { sessionId: `s${i}` }));
     }
-    expect(machine.sessionCount()).toBe(MAX_SESSIONS);
-    expect(machine.errosSeguidos("s0")).toBe(0);
-    expect(machine.errosSeguidos("s1")).toBe(1);
+    expect(machine.waitingProject()).toBeNull();
+    expect(machine.current().state).toBe("pensando");
   });
 });
 
 describe("isClaudeEvent", () => {
+  it("project é opcional: payload antigo sem o campo vale, mas o tipo errado não", () => {
+    expect(isClaudeEvent(ev("Stop"))).toBe(true);
+    expect(isClaudeEvent({ ...ev("Stop"), project: null })).toBe(true);
+    expect(isClaudeEvent({ ...ev("Stop"), project: "meu-app" })).toBe(true);
+    expect(isClaudeEvent({ ...ev("Stop"), project: 3 })).toBe(false);
+  });
+
   it("aceita o contrato e rejeita formatos errados", () => {
     expect(isClaudeEvent(ev("Stop"))).toBe(true);
     expect(isClaudeEvent(null)).toBe(false);
     expect(isClaudeEvent({ ...ev("Stop"), detail: 3 })).toBe(false);
     expect(isClaudeEvent({ ...ev("Stop"), receivedAt: "x" })).toBe(false);
+  });
+});
+
+describe("clique no mascote (poke)", () => {
+  it("pula e repete a última mensagem, mesmo depois de voltar a ocioso", () => {
+    send("PreToolUse", { toolName: "Edit", detail: "src/app.ts" });
+    advance(SLEEP - 1_000);
+    machine.tick();
+    expect(machine.poke()).toEqual({
+      state: "trabalhando",
+      anim: "escrevendo",
+      intro: "pulo",
+      message: "Editando src/app.ts",
+    });
+    send("Stop");
+    advance(3_000);
+    machine.tick();
+    expect(machine.poke()).toEqual({ state: "ocioso", anim: "ocioso", intro: "pulo", message: "Pronto!" });
+  });
+
+  it("sem mensagem anterior pula sem mensagem", () => {
+    expect(machine.poke()).toEqual({ state: "ocioso", anim: "ocioso", intro: "pulo", message: null });
+  });
+
+  it("é ignorado sonolento e dormindo", () => {
+    send("SessionStart");
+    advance(SLEEP);
+    expect(machine.poke()).toBeNull();
+    advance(DROWSY);
+    expect(machine.poke()).toBeNull();
+  });
+
+  it("com a lâmpada acesa não faz pulo", () => {
+    send("PermissionRequest", { toolName: "Bash", detail: "rm x" });
+    expect(machine.poke()).toBeNull();
+  });
+
+  it("não muda o que a máquina considera exibido", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    machine.poke();
+    expect(machine.tick()).toBeNull();
+  });
+});
+
+describe("duplo clique (wake)", () => {
+  it("dormindo: espreguiça, volta a ocioso e zera o descanso", () => {
+    send("SessionStart");
+    advance(SLEEP + DROWSY);
+    machine.tick();
+    expect(machine.wake()).toEqual({ state: "ocioso", anim: "ocioso", intro: "espreguicar", message: null });
+    advance(SLEEP - 1);
+    expect(machine.tick()).toBeNull();
+    advance(1);
+    expect(machine.tick()).toMatchObject({ state: "sonolento" });
+  });
+
+  it("sonolento também acorda, e apaga o Tchau!", () => {
+    send("SessionEnd");
+    expect(machine.current().message).toBe("Tchau!");
+    expect(machine.wake()).toMatchObject({ state: "ocioso", message: null });
+    expect(machine.current()).toMatchObject({ state: "ocioso", message: null });
+  });
+
+  it("acordado não faz nada", () => {
+    expect(machine.wake()).toBeNull();
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    expect(machine.wake()).toBeNull();
+  });
+});
+
+describe("minutos até dormir configuráveis", () => {
+  it("vale na hora, sem recriar a máquina", () => {
+    send("SessionStart");
+    machine.setSleepMinutes(1);
+    advance(MINUTE - 1);
+    expect(machine.tick()).toBeNull();
+    advance(1);
+    expect(machine.tick()).toMatchObject({ state: "sonolento" });
+    advance(DROWSY);
+    expect(machine.tick()).toMatchObject({ state: "dormindo" });
+  });
+
+  it("aumentar o tempo adia o sono que já estava a caminho", () => {
+    send("SessionStart");
+    advance(SLEEP);
+    expect(machine.tick()).toMatchObject({ state: "sonolento" });
+    machine.setSleepMinutes(30);
+    expect(machine.tick()).toMatchObject({ state: "ocioso" });
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])("rejeita %s", (minutes) => {
+    expect(() => machine.setSleepMinutes(minutes)).toThrow(RangeError);
+  });
+});
+
+describe("projeto da sessão em lâmpada", () => {
+  it("devolve a pasta do projeto da sessão que espera", () => {
+    send("PreToolUse", { sessionId: "a", toolName: "Bash", detail: "ls", project: "app-a" });
+    send("PermissionRequest", { sessionId: "b", toolName: "Bash", detail: "rm x", project: "app-b" });
+    expect(machine.waitingProject()).toBe("app-b");
+  });
+
+  it("guarda o projeto da sessão para eventos seguintes sem o campo", () => {
+    send("SessionStart", { project: "app-a" });
+    send("PermissionRequest", { toolName: "Bash" });
+    expect(machine.waitingProject()).toBe("app-a");
+  });
+
+  it("sem lâmpada ou sem projeto devolve null", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls", project: "app-a" });
+    expect(machine.waitingProject()).toBeNull();
+    send("PermissionRequest", { sessionId: "outra" });
+    expect(machine.waitingProject()).toBeNull();
+  });
+
+  it("com duas lâmpadas vale a mais recente", () => {
+    send("PermissionRequest", { sessionId: "a", project: "app-a" });
+    advance(10);
+    machine.handle(ev("PermissionRequest", { sessionId: "b", project: "app-b" }));
+    expect(machine.waitingProject()).toBe("app-b");
   });
 });

@@ -40,6 +40,7 @@ const MAX_EVENT: usize = 40;
 const MAX_TOOL_NAME: usize = 64;
 const MAX_NOTIFICATION_TYPE: usize = 40;
 const MAX_DETAIL: usize = 120;
+const MAX_PROJECT: usize = 120;
 
 /// Estado do servidor, consultado pelo frontend na inicialização (`server_status`).
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +60,8 @@ pub struct PetEvent {
     pub tool_name: Option<String>,
     pub detail: Option<String>,
     pub notification_type: Option<String>,
+    /// Nome da pasta do projeto (último trecho do `cwd`), para achar a janela que espera.
+    pub project: Option<String>,
     pub received_at: u64,
 }
 
@@ -308,12 +311,14 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
         .0
         .take()
         .ok_or(ParseError::MissingEventName)?;
+    let project = payload.cwd.0.clone();
     let detail = payload.detail(&event);
     Ok(PetEvent {
         session_id: payload.session_id.0.unwrap_or_default(),
         tool_name: payload.tool_name.0,
         notification_type: payload.notification_type.0,
         detail,
+        project,
         event,
         received_at: received_at_ms,
     })
@@ -328,7 +333,7 @@ struct HookPayload {
     session_id: Text<MAX_SESSION_ID>,
     tool_name: Text<MAX_TOOL_NAME>,
     notification_type: Text<MAX_NOTIFICATION_TYPE>,
-    cwd: PathText<MAX_DETAIL>,
+    cwd: PathText<MAX_PROJECT>,
     error: Text<MAX_DETAIL>,
     message: Text<MAX_DETAIL>,
     tool_input: Option<ToolInput>,
@@ -452,7 +457,7 @@ fn last_segment(path: &str) -> Option<&str> {
 /// Remove caracteres de controle e invisíveis, troca quebras por espaço, junta espaços repetidos
 /// e trunca por caracteres com "…". Devolve `None` se sobrar texto vazio. Para de ler assim que
 /// passa do limite: o resultado nunca guarda mais que `max_chars` caracteres.
-fn sanitize(raw: &str, max_chars: usize) -> Option<String> {
+pub(crate) fn sanitize(raw: &str, max_chars: usize) -> Option<String> {
     let mut out = String::new();
     let mut count = 0;
     let mut pending_space = false;
@@ -530,7 +535,7 @@ pub fn start(app: AppHandle, port: u16) -> ServerStatus {
         .spawn(move || serve(&listener, port, |event| emit_event(&app, &event)));
     match spawned {
         Ok(_) => {
-            eprintln!("[server] escutando em 127.0.0.1:{port}");
+            log_info!("server", "escutando em 127.0.0.1:{port}");
             ServerStatus {
                 ok: true,
                 port,
@@ -538,7 +543,7 @@ pub fn start(app: AppHandle, port: u16) -> ServerStatus {
             }
         }
         Err(err) => {
-            eprintln!("[server] falha ao criar a thread do servidor: {err}");
+            log_error!("server", "falha ao criar a thread do servidor: {err}");
             ServerStatus {
                 ok: false,
                 port,
@@ -550,9 +555,9 @@ pub fn start(app: AppHandle, port: u16) -> ServerStatus {
 
 fn report_bind_failure(app: &AppHandle, port: u16, err: &io::Error) -> ServerStatus {
     let message = port_in_use_message(port);
-    eprintln!("[server] {message} (erro: {err})");
+    log_error!("server", "{message} (erro: {err})");
     if let Err(emit_err) = app.emit("server-error", serde_json::json!({ "message": message })) {
-        eprintln!("[server] falha ao emitir server-error: {emit_err}");
+        log_error!("server", "falha ao emitir server-error: {emit_err}");
     }
     ServerStatus {
         ok: false,
@@ -563,7 +568,7 @@ fn report_bind_failure(app: &AppHandle, port: u16, err: &io::Error) -> ServerSta
 
 fn emit_event(app: &AppHandle, event: &PetEvent) {
     if let Err(err) = app.emit("claude-event", event) {
-        eprintln!("[server] falha ao emitir claude-event: {err}");
+        log_error!("server", "falha ao emitir claude-event: {err}");
     }
 }
 
@@ -572,28 +577,30 @@ fn serve(listener: &TcpListener, port: u16, on_event: impl Fn(PetEvent)) {
     for connection in listener.incoming() {
         match connection {
             Ok(stream) => handle_connection(&stream, port, &on_event),
-            Err(err) => eprintln!("[server] falha ao aceitar conexão: {err}"),
+            Err(err) => log_error!("server", "falha ao aceitar conexão: {err}"),
         }
     }
 }
 
 fn handle_connection(stream: &TcpStream, port: u16, on_event: &impl Fn(PetEvent)) {
     if let Err(err) = stream.set_write_timeout(Some(WRITE_TIMEOUT)) {
-        eprintln!("[server] falha ao configurar a conexão: {err}");
+        log_error!("server", "falha ao configurar a conexão: {err}");
         return;
     }
     let mut reader = DeadlineReader::new(stream, REQUEST_DEADLINE);
     let mut writer = stream;
     let response = answer(&mut reader, &mut writer, port, on_event).unwrap_or_else(|status| {
         let response = status.response();
-        eprintln!(
-            "[server] requisição recusada: {} {}",
-            response.code, response.reason
+        log_error!(
+            "server",
+            "requisição recusada: {} {}",
+            response.code,
+            response.reason
         );
         response
     });
     if let Err(err) = writer.write_all(&response.to_bytes()) {
-        eprintln!("[server] falha ao responder: {err}");
+        log_error!("server", "falha ao responder: {err}");
     }
     close_gracefully(stream);
 }
@@ -615,13 +622,13 @@ fn answer(
     let body_len = validate_request(&head, port)?;
     if head.expects_continue() {
         writer.write_all(CONTINUE).map_err(|err| {
-            eprintln!("[server] falha ao enviar 100 Continue: {err}");
+            log_error!("server", "falha ao enviar 100 Continue: {err}");
             Status::BadRequest
         })?;
     }
     let body = read_body(reader, body_start, body_len)?;
     let event = parse_hook_event(&body, now_ms()).map_err(|err| {
-        eprintln!("[server] evento inválido: {err:?}");
+        log_error!("server", "evento inválido: {err:?}");
         Status::BadRequest
     })?;
     on_event(event);
@@ -678,7 +685,7 @@ fn read_failure(err: io::Error) -> Status {
     match err.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => Status::RequestTimeout,
         _ => {
-            eprintln!("[server] falha ao ler a requisição: {err}");
+            log_error!("server", "falha ao ler a requisição: {err}");
             Status::BadRequest
         }
     }
@@ -688,7 +695,7 @@ fn read_failure(err: io::Error) -> Status {
 /// Fechar o socket com dados não lidos faria o Windows mandar RST, e o cliente perderia a resposta.
 fn close_gracefully(stream: &TcpStream) {
     if let Err(err) = stream.shutdown(Shutdown::Write) {
-        eprintln!("[server] falha ao encerrar a conexão: {err}");
+        log_error!("server", "falha ao encerrar a conexão: {err}");
         return;
     }
     let mut leftover = DeadlineReader::new(stream, LINGER_DEADLINE).take(MAX_LINGER_BYTES);
@@ -979,8 +986,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(e.detail.as_deref(), Some("meu-app"));
+        assert_eq!(e.project.as_deref(), Some("meu-app"));
         let e = parse(r#"{"hook_event_name":"SessionStart","cwd":"/home/x/app"}"#).unwrap();
         assert_eq!(e.detail.as_deref(), Some("app"));
+    }
+
+    #[test]
+    fn every_event_carries_the_project_folder() {
+        let e = parse(
+            r#"{"hook_event_name":"PermissionRequest","cwd":"C:\\dev\\meu\u0007-app\\","tool_input":{"command":"ls"}}"#,
+        )
+        .unwrap();
+        assert_eq!(e.project.as_deref(), Some("meu-app"));
+        assert_eq!(e.detail.as_deref(), Some("ls"));
+        let v = serde_json::to_value(&e).unwrap();
+        assert_eq!(v["project"], "meu-app");
+
+        let e = parse(r#"{"hook_event_name":"Stop","cwd":5}"#).unwrap();
+        assert_eq!(e.project, None);
+        let e = parse(r#"{"hook_event_name":"Stop","cwd":"\\\\"}"#).unwrap();
+        assert_eq!(e.project, None);
+        let long = format!(
+            r#"{{"hook_event_name":"Stop","cwd":"C:\\{}"}}"#,
+            "p".repeat(500)
+        );
+        let e = parse(&long).unwrap();
+        assert_eq!(
+            e.project.as_ref().map(|p| p.chars().count()),
+            Some(MAX_PROJECT)
+        );
     }
 
     #[test]
@@ -1279,6 +1313,9 @@ mod tests {
     #[test]
     fn socket_headers_that_never_finish_are_cut_at_the_head_deadline() {
         let (port, events) = spawn_server();
+        // O prazo do servidor começa ao aceitar a conexão: o relógio do teste começa antes dela,
+        // senão o servidor pode cortar "antes" do prazo medido aqui.
+        let start = Instant::now();
         let mut stream = connect(port);
         // Um byte a cada 200 ms: nenhuma leitura estoura, mas os cabeçalhos nunca terminam.
         trickle(
@@ -1286,7 +1323,6 @@ mod tests {
             b"POST /event HTTP/1.1\r\nHost: x\r\n".to_vec(),
             Duration::from_millis(200),
         );
-        let start = Instant::now();
         let response = read_all(&mut stream);
         let elapsed = start.elapsed();
         assert!(response.starts_with("HTTP/1.1 408 "), "{response}");

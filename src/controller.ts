@@ -1,0 +1,253 @@
+// Liga a máquina de estados ao sprite e ao balão: eventos, cliques, olhar, arrasto,
+// preferências e o passeio pelo catálogo. Fala com o resto só por portas (interfaces),
+// então roda nos testes sem DOM nem Tauri.
+
+import type { BubbleOptions } from "./bubble";
+import { CATALOG_STEP_MS, CatalogTour, catalogLabel } from "./catalog";
+import type { GazeAnim } from "./interaction";
+import {
+  type BubblePlan,
+  BubbleThrottle,
+  bubbleFor,
+  bubbleForClick,
+  canSpeak,
+  DEFAULT_PREFS,
+  displayAnim,
+  introFor,
+  type Prefs,
+  SLEEPING_HINT,
+} from "./presentation";
+import type { Scheduler } from "./sprite";
+import { type AnimName, type ClaudeEvent, isAsleep, type Output, type PetMachine } from "./stateMachine";
+
+export interface PetView {
+  play(anim: AnimName): void;
+  setLoop(anim: AnimName): void;
+  playIntro(intro: AnimName, then: AnimName): void;
+  tagFor(anim: AnimName): string | null;
+}
+
+export interface BubbleView {
+  show(message: string | null, options: BubbleOptions): void;
+}
+
+export interface PetActions {
+  /** Traz para a frente a janela que espera a resposta; false se não achou. */
+  focusWaitingWindow(project: string | null): Promise<boolean>;
+}
+
+export const FOCUS_FAILED_MESSAGE = "Não achei a janela que está esperando. Volte para ela pela barra de tarefas.";
+export const NOTHING_YET_MESSAGE = "Ainda não recebi nada do Claude Code.";
+/**
+ * Cliques na lâmpada dentro deste intervalo são ignorados: o segundo clique de um duplo clique cairia
+ * no limite de 500 ms do Rust, que responde "não achei" e geraria um aviso falso.
+ */
+export const LAMP_CLICK_COOLDOWN_MS = 600;
+
+const QUIET: BubbleOptions = { sticky: false, announce: false };
+
+export class PetController {
+  private prefs: Prefs = DEFAULT_PREFS;
+  private shown: Output;
+  private loop: AnimName;
+  private gaze: GazeAnim | null = null;
+  private dragging = false;
+  private readonly tour = new CatalogTour();
+  private tourTimer: number | null = null;
+  private readonly throttle: BubbleThrottle;
+  private lampClickBlockedUntil = Number.NEGATIVE_INFINITY;
+
+  constructor(
+    private readonly machine: PetMachine,
+    private readonly view: PetView,
+    private readonly bubble: BubbleView,
+    private readonly actions: PetActions,
+    private readonly scheduler: Scheduler,
+    private readonly now: () => number,
+  ) {
+    this.throttle = new BubbleThrottle(now);
+    this.shown = machine.current();
+    this.loop = this.shown.anim;
+  }
+
+  /** Mostra o estado inicial. */
+  start(): void {
+    this.restore();
+  }
+
+  /** Evento do Claude Code: encerra o passeio pelo catálogo, se houver. */
+  handleEvent(event: ClaudeEvent): void {
+    const interrupted = this.stopTour();
+    const output = this.machine.handle(event);
+    if (output !== null) this.applyMachine(output);
+    else if (interrupted) this.restore();
+  }
+
+  /** Avança os timers da máquina (a cada segundo). */
+  tick(): void {
+    if (!this.tour.running) this.applyMachine(this.machine.tick());
+  }
+
+  /**
+   * Clique simples: encerra a demonstração do catálogo; com a lâmpada traz a janela;
+   * dormindo explica que só o duplo clique acorda; senão, pulo e a última mensagem.
+   */
+  click(): void {
+    if (this.tour.running) {
+      this.stopTour();
+      this.restore();
+      return;
+    }
+    const { state } = this.machine.current();
+    if (state === "lampada") {
+      const t = this.now();
+      if (t < this.lampClickBlockedUntil) return;
+      this.lampClickBlockedUntil = t + LAMP_CLICK_COOLDOWN_MS;
+      void this.focusWaitingWindow();
+      return;
+    }
+    if (isAsleep(state)) {
+      this.showBubble(bubbleForClick(SLEEPING_HINT, this.prefs));
+      return;
+    }
+    const output = this.machine.poke();
+    if (output !== null) this.present(output, output.intro, bubbleForClick(output.message ?? NOTHING_YET_MESSAGE, this.prefs));
+  }
+
+  /** Duplo clique: acorda o mascote que dorme ou está sonolento. */
+  doubleClick(): void {
+    if (this.tour.running) return;
+    const output = this.machine.wake();
+    if (output !== null) this.present(output, output.intro, bubbleForClick(null, this.prefs));
+  }
+
+  /** Para que lado o cursor está (null: olhando para frente). Só vale em ocioso. */
+  setGaze(gaze: GazeAnim | null): void {
+    this.gaze = gaze;
+    this.refreshLoop();
+  }
+
+  /** Enquanto arrasta, toca `pendurado`. */
+  setDragging(dragging: boolean): void {
+    if (dragging === this.dragging) return;
+    this.dragging = dragging;
+    this.refreshLoop();
+  }
+
+  /** Só age quando algo mudou: reaplicar as mesmas preferências não reanuncia a lâmpada. */
+  setPrefs(prefs: Prefs): void {
+    if (prefs.balao === this.prefs.balao && prefs.naoPerturbe === this.prefs.naoPerturbe) return;
+    this.prefs = prefs;
+    if (this.tour.running) return;
+    if (!canSpeak(prefs)) this.bubble.show(null, QUIET);
+    // A lâmpada volta ao balão sem ser lida de novo pelo leitor de tela.
+    else if (this.shown.state === "lampada") this.showBubble({ ...bubbleFor(this.shown, prefs), announce: false });
+  }
+
+  setSleepMinutes(minutes: number): void {
+    this.machine.setSleepMinutes(minutes);
+    this.tick();
+  }
+
+  /**
+   * Aviso do próprio app (não vem do Claude Code): aparece no balão mesmo desligado ou em "Não perturbe".
+   * Só os erros vão para o leitor de tela, e não em "Não perturbe".
+   */
+  notice(message: string, { error }: { error: boolean }): void {
+    this.bubble.show(message, { sticky: error, announce: error && !this.prefs.naoPerturbe });
+  }
+
+  /** "Ver todas as animações": cada animação do catálogo por ~2 s, com o nome no balão. */
+  startCatalog(): void {
+    this.stopTour();
+    this.showCatalogStep(this.tour.start());
+  }
+
+  private applyMachine(output: Output | null): void {
+    if (output !== null) this.present(output, introFor(output, this.prefs), bubbleFor(output, this.prefs));
+  }
+
+  /** Mostra o estado atual da máquina, sem intro (voltar de uma demonstração, partida). */
+  private restore(): void {
+    const output = this.machine.current();
+    this.present(output, null, bubbleFor(output, this.prefs));
+  }
+
+  private present(output: Output, intro: AnimName | null, bubble: BubblePlan): void {
+    this.shown = output;
+    this.loop = displayAnim(output, this.gaze, this.dragging);
+    this.safely(() => {
+      if (intro !== null && !this.dragging) this.view.playIntro(intro, this.loop);
+      else this.view.play(this.loop);
+    }, output.anim);
+    this.showBubble(bubble);
+  }
+
+  /** Troca só o loop (olhar, arrastar), sem mexer no balão nem cortar uma intro. */
+  private refreshLoop(): void {
+    const next = displayAnim(this.shown, this.gaze, this.dragging);
+    if (next === this.loop) return;
+    this.loop = next;
+    if (this.tour.running) return;
+    this.safely(() => (this.dragging ? this.view.play(next) : this.view.setLoop(next)), next);
+  }
+
+  /** Balão de trabalho fora do intervalo não aparece (e some o que estava na tela). */
+  private showBubble(plan: BubblePlan): void {
+    const skipped = plan.throttled && plan.message !== null && !this.throttle.allow();
+    this.bubble.show(skipped ? null : plan.message, plan);
+  }
+
+  private async focusWaitingWindow(): Promise<void> {
+    let found = false;
+    try {
+      found = await this.actions.focusWaitingWindow(this.machine.waitingProject());
+    } catch (error) {
+      console.error("[ClaudePet] Falha ao trazer a janela que está esperando", error);
+    }
+    if (found) return;
+    const lamp = canSpeak(this.prefs) ? this.shown.message : null;
+    this.notice(lamp === null ? FOCUS_FAILED_MESSAGE : `${FOCUS_FAILED_MESSAGE} ${lamp}`, { error: true });
+  }
+
+  private showCatalogStep(anim: AnimName): void {
+    this.safely(() => this.view.play(anim), anim);
+    this.bubble.show(catalogLabel(anim, this.tagOf(anim)), QUIET);
+    this.tourTimer = this.scheduler.setTimeout(() => this.advanceCatalog(), CATALOG_STEP_MS);
+  }
+
+  private advanceCatalog(): void {
+    this.tourTimer = null;
+    const anim = this.tour.next();
+    if (anim === null) this.restore();
+    else this.showCatalogStep(anim);
+  }
+
+  /** Encerra o passeio. true se havia um. */
+  private stopTour(): boolean {
+    if (!this.tour.running) return false;
+    this.tour.stop();
+    if (this.tourTimer !== null) {
+      this.scheduler.clearTimeout(this.tourTimer);
+      this.tourTimer = null;
+    }
+    return true;
+  }
+
+  private tagOf(anim: AnimName): string | null {
+    try {
+      return this.view.tagFor(anim);
+    } catch (error) {
+      console.error(`[ClaudePet] A skin não resolve a animação "${anim}"`, error);
+      return null;
+    }
+  }
+
+  private safely(action: () => void, anim: AnimName): void {
+    try {
+      action();
+    } catch (error) {
+      console.error(`[ClaudePet] Falha ao tocar a animação "${anim}"`, error);
+    }
+  }
+}

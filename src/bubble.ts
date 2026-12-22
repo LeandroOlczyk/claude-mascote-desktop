@@ -5,6 +5,8 @@ const AUTO_HIDE_MS = 6_000;
 export interface BubbleOptions {
   sticky: boolean;
   announce: boolean;
+  /** Quanto tempo fica na tela (ms), se não for `sticky`. Padrão: 6 s. */
+  ttlMs?: number;
 }
 
 export class Bubble {
@@ -24,7 +26,7 @@ export class Bubble {
    * null esconde. `sticky` (lâmpada) fica até a próxima chamada.
    * `announce`: o leitor de tela anuncia o texto (só lâmpada e erro).
    */
-  show(message: string | null, { sticky, announce }: BubbleOptions): void {
+  show(message: string | null, { sticky, announce, ttlMs = AUTO_HIDE_MS }: BubbleOptions): void {
     this.clearTimer();
     this.announcer.textContent = announce && message ? message : "";
     if (message === null || message === "") {
@@ -33,7 +35,7 @@ export class Bubble {
     }
     this.text.textContent = message;
     this.element.hidden = false;
-    if (!sticky) this.timer = window.setTimeout(() => this.show(null, { sticky: false, announce: false }), AUTO_HIDE_MS);
+    if (!sticky) this.timer = window.setTimeout(() => this.show(null, { sticky: false, announce: false }), ttlMs);
   }
 
   private clearTimer(): void {

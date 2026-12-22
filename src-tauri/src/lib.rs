@@ -1,24 +1,50 @@
 //! ClaudePet: mascote em pixel art que reage aos hooks do Claude Code.
+//!
+//! Aqui ficam a linha de comando, a montagem do app e os comandos chamados pelo frontend
+//! (`invoke`). Cada comando valida a entrada e chama o serviço do módulo responsável.
 
+#[cfg(not(windows))]
+compile_error!("O ClaudePet v1 só roda no Windows.");
+
+// Primeiro: as macros `log_error!`/`log_info!` valem nos módulos declarados depois.
+#[macro_use]
+mod app_log;
+mod autostart;
+mod backups;
 mod config;
+mod focus;
+mod fs_atomic;
 pub mod hooks_installer;
+mod placement;
+mod pointer;
 mod server;
+mod skins;
+mod state;
+mod tray;
+mod watcher;
+mod win32;
 mod window_pos;
 
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, PhysicalPosition, State, WebviewWindow};
+use std::path::PathBuf;
+use std::time::Instant;
 
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+
+use config::Settings;
 use server::ServerStatus;
+use skins::{Roots, SkinPayload};
+use state::{SettingsStore, WindowState};
+use tray::TrayMenu;
 
 /// Porta padrão do servidor local que recebe os hooks.
 pub const DEFAULT_PORT: u16 = 47823;
 
-const MAIN_WINDOW: &str = "main";
-const MENU_TOGGLE: &str = "toggle";
-const MENU_QUIT: &str = "quit";
-const TEXT_HIDE: &str = "Ocultar mascote";
-const TEXT_SHOW: &str = "Mostrar mascote";
+pub(crate) const MAIN_WINDOW: &str = "main";
+
+/// Limites do tamanho do conteúdo da janela, em pixels lógicos. O máximo também limita o ponto
+/// de pega do arrasto (que fica dentro da janela).
+const MIN_CONTENT: f64 = 96.0;
+pub(crate) const MAX_CONTENT: f64 = 640.0;
 
 type SetupResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -29,8 +55,113 @@ fn server_status(status: State<'_, ServerStatus>) -> ServerStatus {
     status.inner().clone()
 }
 
+#[tauri::command]
+fn get_settings(store: State<'_, SettingsStore>) -> Settings {
+    store.get()
+}
+
+/// Lê o personagem fora da thread principal (até 8 MB de imagem).
+#[tauri::command]
+async fn load_skin(nome: String, roots: State<'_, Roots>) -> Result<SkinPayload, String> {
+    skins::load(&roots, &nome).map_err(|error| {
+        log_error!("skins", "Não consegui abrir o personagem: {error}.");
+        format!("Não consegui abrir o personagem: {error}.")
+    })
+}
+
+#[tauri::command]
+fn set_click_through(
+    ignore: bool,
+    window: WebviewWindow,
+    state: State<'_, WindowState>,
+) -> Result<(), String> {
+    pointer::set_click_through(&window, &state, ignore).map_err(|error| {
+        log_error!("pointer", "falha ao mudar o click-through: {error}");
+        format!("Não consegui mudar os cliques do mascote: {error}.")
+    })
+}
+
+/// `grab_x`/`grab_y`: ponto (lógico, relativo à janela) em que o mascote foi pego.
+#[tauri::command]
+fn start_drag(app: AppHandle, grab_x: f64, grab_y: f64) -> Result<(), String> {
+    let grab = pointer::validate_grab(grab_x, grab_y);
+    if grab.is_none() {
+        log_error!(
+            "drag",
+            "ponto de pega fora da janela; arrastando pela posição atual do cursor"
+        );
+    }
+    pointer::start_drag(&app, grab)
+}
+
+/// Abre o menu da bandeja no cursor. Espera (fora da thread principal) o menu fechar e então
+/// devolve o primeiro plano à janela que o tinha antes, na thread principal (que tem fila de
+/// mensagens, como o `AttachThreadInput` do plano B exige).
+#[tauri::command]
+async fn open_menu(
+    window: WebviewWindow,
+    menu: State<'_, TrayMenu>,
+    state: State<'_, WindowState>,
+) -> Result<(), String> {
+    let previous = win32::foreground_window();
+    window.popup_menu(&menu.menu).map_err(|error| {
+        log_error!("bandeja", "falha ao abrir o menu: {error}");
+        format!("Não consegui abrir o menu: {error}. Use o ícone da bandeja.")
+    })?;
+    let own = state.hwnd;
+    window
+        .run_on_main_thread(move || focus::restore_foreground(previous, own))
+        .map_err(|error| {
+            log_error!("foco", "falha ao devolver o primeiro plano: {error}");
+            format!("Não consegui devolver o foco à janela anterior: {error}.")
+        })
+}
+
+/// Traz para a frente a janela que espera o usuário (clique na lâmpada). Roda na thread
+/// principal: é rápido e o plano B (`AttachThreadInput`) precisa de uma thread com fila de
+/// mensagens. No máximo uma vez a cada 500 ms (os pedidos a mais devolvem `false`).
+#[tauri::command]
+fn focus_waiting_window(
+    project: Option<String>,
+    state: State<'_, WindowState>,
+    throttle: State<'_, focus::Throttle>,
+) -> bool {
+    if !throttle.try_pass(Instant::now(), focus::FOCUS_MIN_INTERVAL) {
+        return false;
+    }
+    focus::focus_waiting_window(state.hwnd, project.as_deref())
+}
+
+/// Ajusta a janela ao conteúdo (sprite, objetos e balão), mantendo o canto ancorado.
+#[tauri::command]
+fn set_content_size(
+    width: f64,
+    height: f64,
+    window: WebviewWindow,
+    store: State<'_, SettingsStore>,
+) -> Result<(), String> {
+    let (Some(width), Some(height)) = (clamp_content(width), clamp_content(height)) else {
+        return Err("Tamanho inválido para a janela do mascote.".to_owned());
+    };
+    placement::resize(&window, store.get().canto, width, height).map_err(|error| {
+        log_error!("janela", "falha ao redimensionar: {error}");
+        format!("Não consegui ajustar o tamanho do mascote: {error}.")
+    })
+}
+
+/// Limita a 96–640 px lógicos; valor que não é número finito é recusado.
+fn clamp_content(value: f64) -> Option<f64> {
+    value
+        .is_finite()
+        .then(|| value.clamp(MIN_CONTENT, MAX_CONTENT))
+}
+
 /// Ponto de entrada: trata a linha de comando de hooks e, se não for o caso, abre o mascote.
 pub fn run() {
+    app_log::init(
+        config::app_data_dir(config::process_env),
+        config::process_env("USERPROFILE"),
+    );
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
         attach_parent_console();
@@ -43,7 +174,6 @@ pub fn run() {
 
 /// O release usa `windows_subsystem = "windows"` (sem console); anexa ao terminal de quem chamou
 /// para a saída do instalador de hooks aparecer.
-#[cfg(windows)]
 fn attach_parent_console() {
     use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
     // SAFETY: chamada simples da API do Windows, sem ponteiros; falhar (sem terminal pai) é aceitável.
@@ -52,87 +182,113 @@ fn attach_parent_console() {
     }
 }
 
-#[cfg(not(windows))]
-fn attach_parent_console() {}
-
 fn run_app() {
     let result = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![server_status])
-        .setup(|app| {
-            let window = app
-                .get_webview_window(MAIN_WINDOW)
-                .ok_or("A janela do mascote não foi encontrada.")?;
-            // Cliques atravessam o mascote: ele nunca atrapalha o uso do PC.
-            window.set_ignore_cursor_events(true)?;
-            place_in_corner(&window)?;
-            window.show()?;
-            setup_tray(app.handle(), window)?;
-            let port = config::configured_port(config::process_env);
-            let status = server::start(app.handle().clone(), port);
-            app.manage(status);
-            Ok(())
-        })
+        .invoke_handler(tauri::generate_handler![
+            server_status,
+            get_settings,
+            load_skin,
+            set_click_through,
+            start_drag,
+            open_menu,
+            focus_waiting_window,
+            set_content_size
+        ])
+        .setup(|app| setup(app.handle()))
         .run(tauri::generate_context!());
     if let Err(err) = result {
-        eprintln!("Erro ao iniciar o ClaudePet: {err}");
+        log_error!("app", "Erro ao iniciar o ClaudePet: {err}");
         std::process::exit(1);
     }
 }
 
-/// Posiciona a janela no canto padrão da área de trabalho (sem a barra de tarefas), em pixels físicos.
-fn place_in_corner(window: &WebviewWindow) -> SetupResult {
-    let monitor = window
-        .primary_monitor()?
-        .ok_or("Nenhum monitor encontrado para posicionar o mascote.")?;
-    let size = window.outer_size()?;
-    let margin = window_pos::scaled_margin(window_pos::LOGICAL_MARGIN, monitor.scale_factor());
-    let point = window_pos::compute_position(
-        window_pos::work_area_of(&monitor),
-        window_pos::Size {
-            width: i32::try_from(size.width)?,
-            height: i32::try_from(size.height)?,
-        },
-        window_pos::DEFAULT_CORNER,
-        margin,
-    );
-    window.set_position(PhysicalPosition::new(point.x, point.y))?;
-    Ok(())
-}
+fn setup(app: &AppHandle) -> SetupResult {
+    let window = app
+        .get_webview_window(MAIN_WINDOW)
+        .ok_or("A janela do mascote não foi encontrada.")?;
+    let hwnd = window.hwnd()?.0 as isize;
+    // O clique no mascote nunca ativa a janela (o foco fica no terminal).
+    if !win32::prevent_mouse_activation(hwnd) {
+        log_error!(
+            "janela",
+            "Não consegui impedir a ativação pelo clique; o mascote pode pegar o foco."
+        );
+    }
+    // Cliques atravessam o mascote até o frontend pedir o contrário (cursor sobre o corpo).
+    window.set_ignore_cursor_events(true)?;
+    app.manage(WindowState::new(hwnd));
 
-/// Ícone da bandeja com "Ocultar/Mostrar mascote" (o texto acompanha o estado) e "Sair".
-fn setup_tray(app: &AppHandle, window: WebviewWindow) -> SetupResult {
-    let toggle = MenuItem::with_id(app, MENU_TOGGLE, TEXT_HIDE, true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, MENU_QUIT, "Sair", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&toggle, &quit])?;
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .ok_or("O ícone do aplicativo não foi encontrado. Gere os ícones antes de compilar.")?;
+    let store = SettingsStore::load(config::config_path(config::process_env));
+    let settings = store.get();
+    app.manage(store);
+    placement::place(&window, settings.canto, settings.posicao)?;
 
-    TrayIconBuilder::new()
-        .icon(icon)
-        .tooltip("ClaudePet")
-        .menu(&menu)
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            MENU_TOGGLE => {
-                if let Err(err) = toggle_mascot(&window, &toggle) {
-                    eprintln!("Não foi possível alternar o mascote: {err}");
-                }
-            }
-            MENU_QUIT => app.exit(0),
-            _ => {}
+    let roots = skin_roots(app);
+    let characters: Vec<tray::Character> = skins::list(&roots)
+        .into_iter()
+        .map(|name| tray::Character {
+            label: skins::label(&roots, &name),
+            name,
         })
-        .build(app)?;
-    Ok(())
-}
+        .collect();
+    app.manage(roots);
+    app.manage(focus::Throttle::default());
 
-fn toggle_mascot(window: &WebviewWindow, item: &MenuItem<tauri::Wry>) -> SetupResult {
-    if window.is_visible()? {
-        window.hide()?;
-        item.set_text(TEXT_SHOW)?;
-    } else {
-        window.show()?;
-        item.set_text(TEXT_HIDE)?;
+    let port = config::configured_port(config::process_env);
+    app.manage(server::start(app.clone(), port));
+
+    tray::setup(app, &characters)?;
+    window.show()?;
+    pointer::start_sampling(app.clone(), hwnd);
+    watcher::start(app.clone());
+    // Em desenvolvimento não pergunta: o exe de debug não deve abrir com o Windows.
+    if !cfg!(debug_assertions) {
+        if let Some(path) = config::config_path(config::process_env) {
+            tray::ask_autostart(app.clone(), path);
+        }
     }
     Ok(())
+}
+
+/// Pasta de skins do usuário e a empacotada. Em debug, a empacotada é a do projeto (a cópia em
+/// `target/debug` não apaga arquivos removidos).
+fn skin_roots(app: &AppHandle) -> Roots {
+    let user = config::app_data_dir(config::process_env).map(|dir| dir.join("skins"));
+    let bundled = if cfg!(debug_assertions) {
+        Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("skins"),
+        )
+    } else {
+        match app.path().resource_dir() {
+            Ok(dir) => Some(dir.join("skins")),
+            Err(error) => {
+                log_error!(
+                    "skins",
+                    "Pasta de recursos do app indisponível: {error}. Reinstale o ClaudePet."
+                );
+                None
+            }
+        }
+    };
+    Roots {
+        user,
+        bundled: bundled.into_iter().collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tamanho_do_conteudo_fica_entre_96_e_640() {
+        assert_eq!(clamp_content(10.0), Some(96.0));
+        assert_eq!(clamp_content(300.5), Some(300.5));
+        assert_eq!(clamp_content(5000.0), Some(640.0));
+        assert_eq!(clamp_content(-1.0), Some(96.0));
+        assert_eq!(clamp_content(f64::NAN), None);
+        assert_eq!(clamp_content(f64::INFINITY), None);
+    }
 }

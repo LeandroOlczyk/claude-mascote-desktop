@@ -1,4 +1,5 @@
-// Gera a arte provisória do ClaudePet: skins/claude/{sheet.png,sheet.json,skin.json} e tools/icon.png.
+// Gera a arte do ClaudePet por código: skins/claude/{sheet.png,sheet.json,skin.json},
+// skins/_comum/{sheet.png,sheet.json,objetos.json} e tools/icon.png.
 // Node puro, sem dependências. A saída é sempre a mesma (determinística).
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -7,53 +8,50 @@ import { fileURLToPath } from 'node:url';
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..');
 const PASTA_SKIN = join(RAIZ, 'skins', 'claude');
+const PASTA_COMUM = join(RAIZ, 'skins', '_comum');
 const CAMINHO_ICONE = join(RAIZ, 'tools', 'icon.png');
 
 const TAMANHO = 48;
-const COLUNAS = 8;
 const TAMANHO_ICONE = 1024;
 
-// ---------- Paleta ----------
+// ---------- Paleta (fixa e curta) ----------
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const CORPO = hex('#D97757');
 const SOMBRA = hex('#B5573A');
-const TINTA = hex('#2B1D16');
+const CONTORNO = hex('#3A1F14');
+const OLHO = hex('#140D0B');
 const BRANCO = hex('#FFFFFF');
-const LAMPADA = hex('#F7D154');
+const AMARELO = hex('#F7D154');
 const CINZA = hex('#9AA0A6');
+const CINZA_CLARO = hex('#D2D6DA');
+const MARROM = hex('#8B5A2B');
 
 // ---------- Canvas RGBA ----------
+// O corpo (CHAO, ALTURA_CORPO) é o único que se inclina; nos objetos `inclinacao` fica em 0.
+const CHAO = 45;
+const ALTURA_CORPO = 19;
+
 function criarCanvas(w, h) {
-  return { w, h, dados: new Uint8Array(w * h * 4), dx: 0, dy: 0 };
+  return { w, h, dados: new Uint8Array(w * h * 4), dx: 0, dy: 0, inclinacao: 0 };
 }
 
-// Todo desenho é deslocado por (dx, dy): é assim que o quadro "pula" ou "treme".
-function deslocar(c, dx, dy) {
-  c.dx = dx;
-  c.dy = dy;
+function gravarPixel(c, x, y, cor) {
+  if (x < 0 || y < 0 || x >= c.w || y >= c.h) return;
+  c.dados.set([...cor, 255], (y * c.w + x) * 4);
 }
 
+const opaco = (c, x, y) => x >= 0 && y >= 0 && x < c.w && y < c.h && c.dados[(y * c.w + x) * 4 + 3] > 0;
+
+// Todo desenho é deslocado por (dx, dy) e inclinado: a linha y anda `inclinacao` px no topo do corpo e 0 no chão.
 function pixel(c, x, y, cor) {
-  const px = x + c.dx;
-  const py = y + c.dy;
-  if (px < 0 || py < 0 || px >= c.w || py >= c.h) return;
-  c.dados.set([...cor, 255], (py * c.w + px) * 4);
+  const inclina = Math.round((c.inclinacao * (CHAO - y)) / ALTURA_CORPO);
+  gravarPixel(c, x + c.dx + inclina, y + c.dy, cor);
 }
 
 const corEm = (cor, x, y) => (typeof cor === 'function' ? cor(x, y) : cor);
 
 function retangulo(c, x0, y0, x1, y1, cor) {
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) pixel(c, x, y, corEm(cor, x, y));
-}
-
-function retanguloArredondado(c, x0, y0, x1, y1, cor, raio = 3) {
-  for (let y = y0; y <= y1; y++) {
-    for (let x = x0; x <= x1; x++) {
-      const ex = Math.max(x0 + raio - x, x - (x1 - raio), 0);
-      const ey = Math.max(y0 + raio - y, y - (y1 - raio), 0);
-      if (ex * ex + ey * ey <= raio * raio + 1) pixel(c, x, y, corEm(cor, x, y));
-    }
-  }
 }
 
 function circulo(c, cx, cy, raio, cor) {
@@ -64,311 +62,687 @@ function circulo(c, cx, cy, raio, cor) {
   }
 }
 
-function pontos(c, lista, cor) {
-  for (const [x, y] of lista) pixel(c, x, y, cor);
+function pontos(c, lista, cor, [ox, oy] = [0, 0]) {
+  for (const [x, y] of lista) pixel(c, x + ox, y + oy, cor);
 }
 
-// ---------- Peças do personagem ----------
-const CORPO_PE = { x0: 14, x1: 33, base: 37 };
-const OLHOS_X = [19, 27];
+const VIZINHOS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-function desenharPerna(c, x) {
-  retangulo(c, x, 38, x + 3, 41, TINTA);
-  retangulo(c, x + 1, 38, x + 2, 40, SOMBRA);
-}
-
-function desenharBraco(c, x, y) {
-  retangulo(c, x, y, x + 2, y + 4, TINTA);
-  retangulo(c, x + 1, y + 1, x + 1, y + 3, CORPO);
-}
-
-function desenharCorpo(c, { x0, y0, x1, y1 }) {
-  retangulo(c, x0 + 2, y0 - 2, x0 + 5, y0, TINTA); // orelhas
-  retangulo(c, x1 - 5, y0 - 2, x1 - 2, y0, TINTA);
-  retangulo(c, x0 + 3, y0 - 1, x0 + 4, y0 - 1, CORPO);
-  retangulo(c, x1 - 4, y0 - 1, x1 - 3, y0 - 1, CORPO);
-  retanguloArredondado(c, x0, y0, x1, y1, TINTA);
-  retanguloArredondado(c, x0 + 1, y0 + 1, x1 - 1, y1 - 1, (_x, y) => (y >= y1 - 3 ? SOMBRA : CORPO), 2);
-}
-
-const ESTILOS_OLHOS = {
-  aberto(c, x, y) {
-    retangulo(c, x, y, x + 1, y + 2, TINTA);
-    pixel(c, x, y, BRANCO);
-  },
-  piscando: (c, x, y) => retangulo(c, x, y + 2, x + 1, y + 2, TINTA),
-  semicerrado: (c, x, y) => retangulo(c, x, y + 1, x + 1, y + 2, TINTA),
-  x: (c, x, y) => pontos(c, [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]].map(([a, b]) => [x + a, y + b]), TINTA),
-  feliz: (c, x, y) => pontos(c, [[0, 2], [1, 1], [2, 2], [1, 0]].map(([a, b]) => [x + a, y + b]), TINTA),
-};
-
-function desenharOlhos(c, estilo, y) {
-  for (const x of OLHOS_X) ESTILOS_OLHOS[estilo](c, x, y);
-}
-
-const ESTILOS_BOCA = {
-  sorriso: (c, y) => pontos(c, [[22, y], [25, y], [23, y + 1], [24, y + 1]], TINTA),
-  reta: (c, y) => retangulo(c, 23, y + 1, 24, y + 1, TINTA),
-  triste: (c, y) => pontos(c, [[23, y], [24, y], [22, y + 1], [25, y + 1]], TINTA),
-  o: (c, y) => retangulo(c, 23, y, 24, y + 1, TINTA),
-  aberta(c, y) {
-    retangulo(c, 22, y, 25, y + 1, TINTA);
-    retangulo(c, 23, y + 1, 24, y + 1, SOMBRA);
-  },
-  bocejo(c, y) {
-    retangulo(c, 22, y, 25, y + 3, TINTA);
-    retangulo(c, 23, y + 2, 24, y + 3, SOMBRA);
-  },
-};
-
-// Bichinho em pé. `achatar` encurta o corpo (respirar, agachar); os braços são 'baixo', 'meio' ou 'cima'.
-function desenharBichinho(c, { achatar = 0, olhos = 'aberto', boca = 'sorriso', bracoE = 'baixo', bracoD = 'baixo' } = {}) {
-  const topo = 22 + achatar;
-  const alturaBraco = { baixo: topo + 6, meio: topo + 3, cima: topo };
-  desenharPerna(c, 17);
-  desenharPerna(c, 27);
-  desenharBraco(c, 11, alturaBraco[bracoE]);
-  desenharBraco(c, 34, alturaBraco[bracoD]);
-  desenharCorpo(c, { x0: CORPO_PE.x0, y0: topo, x1: CORPO_PE.x1, y1: CORPO_PE.base });
-  desenharOlhos(c, olhos, topo + 5);
-  ESTILOS_BOCA[boca](c, topo + 9);
-}
-
-// Bichinho deitado, dormindo.
-function desenharDeitado(c, respiracao) {
-  desenharCorpo(c, { x0: 8, y0: 30 + respiracao, x1: 39, y1: 40 });
-  for (const x of [14, 30]) retangulo(c, x, 34 + respiracao, x + 2, 34 + respiracao, TINTA);
-  pontos(c, [[22, 36 + respiracao], [23, 36 + respiracao]], TINTA);
-}
-
-// ---------- Enfeites ----------
-function desenharLampada(c, acesa) {
-  circulo(c, 24, 11, 4, TINTA);
-  circulo(c, 24, 11, 3, acesa ? LAMPADA : CINZA);
-  if (acesa) pixel(c, 23, 10, BRANCO);
-  retangulo(c, 22, 16, 26, 17, TINTA);
-  retangulo(c, 23, 16, 25, 16, CINZA);
-  if (!acesa) return;
-  const raios = [[24, 3], [24, 4], [16, 6], [17, 7], [32, 6], [31, 7], [14, 12], [15, 12], [34, 12], [33, 12]];
-  pontos(c, raios, LAMPADA);
-}
-
-function desenharPontinhos(c, quantidade) {
-  for (let i = 0; i < quantidade; i++) {
-    retangulo(c, 17 + i * 6, 14, 20 + i * 6, 17, TINTA);
-    retangulo(c, 18 + i * 6, 15, 19 + i * 6, 16, BRANCO);
-  }
-}
-
-function desenharNuvem(c, dx) {
-  const bolhas = [[19 + dx, 12, 3], [24 + dx, 10, 4], [29 + dx, 12, 3]];
-  for (const [x, y, r] of bolhas) circulo(c, x, y, r + 1, TINTA);
-  for (const [x, y, r] of bolhas) circulo(c, x, y, r, CINZA);
-  pontos(c, [[22 + dx, 8], [23 + dx, 8]], BRANCO);
-}
-
-function desenharMartelo(c, x, topo, faisca) {
-  retangulo(c, x, topo + 3, x, topo + 12, TINTA);
-  retangulo(c, x - 2, topo, x + 2, topo + 3, TINTA);
-  retangulo(c, x - 1, topo + 1, x + 1, topo + 2, CINZA);
-  if (faisca) pontos(c, [[x + 4, topo + 4], [x + 5, topo + 2], [x + 5, topo + 6]], LAMPADA);
-}
-
-function tracarZ(c, x, y, tamanho, cor) {
-  const ultimo = tamanho - 1;
-  retangulo(c, x, y, x + ultimo, y, cor);
-  retangulo(c, x, y + ultimo, x + ultimo, y + ultimo, cor);
-  for (let i = 1; i < ultimo; i++) pixel(c, x + ultimo - i, y + i, cor);
-}
-
-// Contorno escuro de 1 px: o "Z" aparece tanto em fundo claro quanto em fundo escuro.
-function desenharZ(c, x, y, tamanho, cor) {
-  for (const dx of [-1, 0, 1]) {
-    for (const dy of [-1, 0, 1]) {
-      if (dx !== 0 || dy !== 0) tracarZ(c, x + dx, y + dy, tamanho, TINTA);
+// Contorno escuro de 1 px em volta de tudo o que já foi desenhado.
+function contornar(c) {
+  const bordas = [];
+  for (let y = 0; y < c.h; y++) {
+    for (let x = 0; x < c.w; x++) {
+      if (!opaco(c, x, y) && VIZINHOS.some(([a, b]) => opaco(c, x + a, y + b))) bordas.push([x, y]);
     }
   }
-  tracarZ(c, x, y, tamanho, cor);
+  for (const [x, y] of bordas) gravarPixel(c, x, y, CONTORNO);
+}
+// ---------- Corpo do personagem ----------
+// Bloco laranja chapado, sem contorno, como o mascote que aparece ao criar um projeto no Claude Code:
+// retângulo mais largo que alto (22×15 px), olhos pretos no alto, um bracinho de cada lado e quatro perninhas.
+// Não tem boca: as expressões só mudam os olhos e a pose.
+const CORPO_X0 = 13;
+const CORPO_X1 = 34;
+const CORPO_TOPO = 26;
+const CORPO_BASE = 40;
+const COMPRIMENTO_PERNA = 5;
+const PERNAS_X = [CORPO_X0, CORPO_X0 + 6, CORPO_X1 - 7, CORPO_X1 - 1];
+const OLHOS_X = [CORPO_X0 + 3, CORPO_X1 - 4];
+const ESPELHO = CORPO_X0 + CORPO_X1; // x' = ESPELHO - x troca esquerda e direita
+
+// [comprimento, deslocamento horizontal] de cada uma das quatro pernas.
+const perna = (comprimento, deslocamento = 0) => [comprimento, deslocamento];
+const POSES_PERNAS = {
+  parado: [perna(5), perna(5), perna(5), perna(5)],
+  passoA: [perna(3, 1), perna(5), perna(3, 1), perna(5)],
+  passoB: [perna(5), perna(3, 1), perna(5), perna(3, 1)],
+  abertas: [perna(5, -1), perna(5, -1), perna(5, 1), perna(5, 1)],
+  curtas: [perna(3), perna(3), perna(3), perna(3)],
+  encolhidas: [perna(1), perna(1), perna(1), perna(1)],
+  pendurado1: [perna(7, -1), perna(6, -1), perna(7, -1), perna(6, -1)],
+  pendurado2: [perna(6, 1), perna(7, 1), perna(6, 1), perna(7, 1)],
+};
+
+// Formas do braço direito: retângulos [x0, y0, x1, y1] relativos ao ombro (borda direita do corpo, 5 px abaixo do topo).
+// O esquerdo é o espelho.
+const BRACOS = {
+  baixo: [[0, 0, 3, 4]],
+  deitado: [[0, 0, 3, 2]],
+  frente: [[0, 2, 3, 6]],
+  meio: [[0, 0, 3, 4], [2, -3, 3, 0]],
+  cima: [[0, -7, 2, 4]],
+  cimaFora: [[0, 0, 3, 4], [2, -7, 4, 0]],
+  coca1: [[0, -7, 2, 4], [-3, -7, 2, -5]],
+  coca2: [[0, -7, 2, 4], [-4, -7, 2, -5]],
+};
+
+function desenharPernas(c, pose) {
+  PERNAS_X.forEach((x, i) => {
+    const [comprimento, deslocamento] = POSES_PERNAS[pose][i];
+    retangulo(c, x + deslocamento, CORPO_BASE + 1, x + deslocamento + 1, CORPO_BASE + comprimento, CORPO);
+  });
 }
 
-function desenharZs(c, passo) {
-  for (const deslocamento of [0, 2]) {
-    const idade = (passo + deslocamento) % 4;
-    desenharZ(c, 27 + idade * 3, 26 - idade * 5, idade < 2 ? 3 : 5, idade < 2 ? CINZA : BRANCO);
+// Um braço é o nome da forma ou [nome, dx, dy] para deslocá-lo.
+function desenharBraco(c, lado, braco, topo) {
+  const [nome, dx = 0, dy = 0] = Array.isArray(braco) ? braco : [braco];
+  for (const [x0, y0, x1, y1] of BRACOS[nome]) {
+    const [xa, xb] = [CORPO_X1 + 1 + x0 + dx, CORPO_X1 + 1 + x1 + dx];
+    const [de, ate] = lado === 'D' ? [xa, xb] : [ESPELHO - xb, ESPELHO - xa];
+    retangulo(c, de, topo + 5 + y0 + dy, ate, topo + 5 + y1 + dy, CORPO);
   }
 }
 
-const CONFETES = [[8, 12, LAMPADA], [38, 10, BRANCO], [14, 6, CINZA], [34, 4, SOMBRA], [42, 16, LAMPADA], [4, 20, BRANCO]];
+const desenharTronco = (c, topo) => retangulo(c, CORPO_X0, topo, CORPO_X1, CORPO_BASE, CORPO);
 
-function desenharConfete(c, passo) {
-  if (passo === 0) return;
-  for (const [x, y, cor] of CONFETES) {
-    const caiu = y + passo * 3;
-    retangulo(c, x, caiu, x + 1, caiu + 1, cor);
-    pixel(c, x + 1, caiu + 2, TINTA);
-  }
+// Cada estilo desenha com o canto superior esquerdo do olho aberto (2×3 px) em (x, y).
+const ESTILOS_OLHOS = {
+  aberto: (c, x, y) => retangulo(c, x, y, x + 1, y + 2, OLHO),
+  arregalado: (c, x, y) => retangulo(c, x, y - 1, x + 1, y + 2, OLHO),
+  piscando: (c, x, y) => retangulo(c, x, y + 2, x + 1, y + 2, OLHO),
+  semicerrado: (c, x, y) => retangulo(c, x, y + 1, x + 1, y + 2, OLHO),
+  fechado: (c, x, y) => retangulo(c, x - 1, y + 2, x + 2, y + 2, OLHO),
+  feliz: (c, x, y) => pontos(c, [[-1, 2], [0, 1], [1, 1], [2, 2]], OLHO, [x, y]),
+  x: (c, x, y) => pontos(c, [[0, 0], [2, 0], [1, 1], [0, 2], [2, 2]], OLHO, [x, y]),
+};
+
+const POSE_PADRAO = {
+  dx: 0, // desloca o personagem todo (pulos, tremida)
+  dy: 0,
+  achatar: 0, // encurta (>0) ou estica (<0) o corpo pelo topo
+  inclinacao: 0, // px que o topo anda para a direita (negativo: para a esquerda)
+  olhos: 'aberto',
+  olhar: [0, 0], // desloca os olhos
+  bracoE: 'baixo',
+  bracoD: 'baixo',
+  pernas: 'parado',
+};
+
+// O mesmo corpo serve a todas as animações: cada quadro é só uma pose.
+function desenharBichinho(c, pose) {
+  const p = { ...POSE_PADRAO, ...pose };
+  const topo = CORPO_TOPO + p.achatar;
+  c.dx = p.dx;
+  c.dy = p.dy;
+  c.inclinacao = p.inclinacao;
+  desenharPernas(c, p.pernas);
+  desenharBraco(c, 'E', p.bracoE, topo);
+  desenharBraco(c, 'D', p.bracoD, topo);
+  desenharTronco(c, topo);
+  for (const x of OLHOS_X) ESTILOS_OLHOS[p.olhos](c, x + p.olhar[0], topo + 2 + p.olhar[1]);
 }
 
-// ---------- Animações (uma função de desenho por quadro) ----------
-const quadro = (duracao, desenhar) => ({ duracao, desenhar });
+// ---------- Animações do corpo (cada quadro: duração em ms e pose) ----------
+// Trabalho é discreto: quadros de 450 ms, corpo parado, só os braços e as pálpebras se mexem.
+// Quando o Claude precisa do dono (alerta), erro e susto, os quadros são curtos e o movimento é grande.
+const corpo = (duracao, pose = {}) => ({ duracao, desenhar: (c) => desenharBichinho(c, pose) });
 
-const ANIMACOES = [
+const BRACOS_NO_AR = { bracoE: 'cimaFora', bracoD: 'cimaFora' };
+const BRACOS_DOBRADOS = { bracoE: 'meio', bracoD: 'meio' };
+const ESPANTO = { olhos: 'arregalado' };
+
+function olhar(direcao) {
+  const base = { olhar: [3 * direcao, 0], inclinacao: direcao };
+  return [
+    corpo(700, base),
+    corpo(500, { ...base, achatar: 1 }),
+    corpo(110, { ...base, achatar: 1, olhos: 'piscando' }),
+    corpo(500, { ...base, achatar: 1 }),
+  ];
+}
+
+// Digitar: os braços descem 1 px, um de cada vez, e o olho pisca no fim do ciclo.
+function digitando(pose, braco = ['baixo', 0, 1]) {
+  return [
+    corpo(450, { ...pose, bracoE: braco }),
+    corpo(450, { ...pose, bracoD: braco }),
+    corpo(450, { ...pose, bracoE: braco }),
+    corpo(450, { ...pose, bracoD: braco }),
+    corpo(450, { ...pose, bracoE: braco }),
+    corpo(110, { ...pose, olhos: 'piscando', bracoD: braco }),
+  ];
+}
+
+// Pulo em cinco quadros (agacha, sobe, topo, desce, aterrissa); cada animação dá o rosto, a altura e os braços.
+function pulo(rosto, altura, bracosNoAr, duracao = 100) {
+  const subindo = { ...rosto, ...bracosNoAr, dy: -Math.round(altura / 2), pernas: 'abertas' };
+  const agachado = { ...rosto, ...BRACOS_DOBRADOS, achatar: 2 };
+  return [
+    corpo(duracao + 10, agachado),
+    corpo(duracao, subindo),
+    corpo(duracao, { ...rosto, ...bracosNoAr, dy: -altura, pernas: 'curtas' }),
+    corpo(duracao, subindo),
+    corpo(duracao + 10, agachado),
+  ];
+}
+
+const ANIMACOES_CORPO = [
   {
     tag: 'idle',
-    direcao: 'pingpong',
     quadros: [
-      quadro(200, (c) => desenharBichinho(c)),
-      quadro(200, (c) => desenharBichinho(c, { achatar: 1 })),
-      quadro(200, (c) => desenharBichinho(c, { achatar: 1 })),
-      quadro(150, (c) => desenharBichinho(c, { olhos: 'piscando' })),
+      corpo(1400),
+      corpo(600, { achatar: 1 }),
+      corpo(110, { achatar: 1, olhos: 'piscando' }),
+      corpo(600, { achatar: 1 }),
+      corpo(110, { olhos: 'piscando' }),
     ],
   },
+  { tag: 'look_left', quadros: olhar(-1) },
+  { tag: 'look_right', quadros: olhar(1) },
   {
-    tag: 'work',
-    direcao: 'forward',
+    tag: 'wave',
     quadros: [
-      quadro(140, (c) => {
-        desenharBichinho(c, { bracoD: 'cima', boca: 'reta' });
-        desenharMartelo(c, 38, 14);
-      }),
-      quadro(100, (c) => {
-        desenharBichinho(c, { bracoD: 'meio', boca: 'reta' });
-        desenharMartelo(c, 38, 19);
-      }),
-      quadro(140, (c) => {
-        desenharBichinho(c, { bracoD: 'baixo', boca: 'reta', achatar: 1 });
-        desenharMartelo(c, 38, 26, true);
-      }),
-      quadro(100, (c) => {
-        desenharBichinho(c, { bracoD: 'meio', boca: 'reta' });
-        desenharMartelo(c, 38, 19);
-      }),
+      corpo(100, { bracoD: 'meio', dy: -1 }),
+      corpo(130, { bracoD: 'cima' }),
+      corpo(130, { bracoD: 'cimaFora' }),
+      corpo(130, { bracoD: 'cima' }),
+      corpo(130, { bracoD: 'cimaFora' }),
+      corpo(160, { bracoD: 'meio' }),
     ],
   },
   {
     tag: 'think',
-    direcao: 'forward',
-    quadros: [1, 2, 3, 3].map((n, i) =>
-      quadro(i === 3 ? 200 : 160, (c) => {
-        desenharBichinho(c, { boca: 'reta', bracoD: 'meio' });
-        desenharPontinhos(c, n);
-      }),
-    ),
+    quadros: [
+      corpo(600, { olhar: [1, -1] }),
+      corpo(600, { olhar: [1, -1], bracoD: 'meio' }),
+      corpo(600, { olhar: [1, -1], bracoD: 'coca1' }),
+      corpo(600, { olhar: [1, -1], bracoD: 'coca2' }),
+      corpo(600, { olhar: [-1, -1], bracoD: 'meio' }),
+      corpo(110, { olhos: 'piscando' }),
+    ],
+  },
+  { tag: 'work', quadros: digitando({ olhar: [0, 1] }) },
+  { tag: 'work_bash', quadros: digitando({}, ['frente', 0, 0]) },
+  { tag: 'work_write', quadros: digitando({}) },
+  {
+    tag: 'work_search',
+    quadros: [
+      corpo(450, { olhar: [2, 1], inclinacao: 1 }),
+      corpo(450, { olhar: [0, 1], inclinacao: 1, pernas: 'passoA' }),
+      corpo(450, { olhar: [-2, 1], inclinacao: 1 }),
+      corpo(450, { olhar: [0, 1], inclinacao: 1, pernas: 'passoB' }),
+    ],
+  },
+  {
+    tag: 'work_web',
+    quadros: [
+      corpo(450, { olhar: [0, -1], bracoD: 'meio' }),
+      corpo(450, { olhar: [0, -1], bracoD: ['meio', 0, -1] }),
+      corpo(450, { olhar: [0, -1], bracoD: 'meio' }),
+      corpo(110, { olhos: 'piscando', bracoD: 'meio' }),
+    ],
+  },
+  {
+    tag: 'helpers',
+    quadros: [
+      corpo(450, { bracoE: 'meio' }),
+      corpo(450, { bracoD: 'meio' }),
+      corpo(450, { bracoE: 'meio' }),
+      corpo(110, { olhos: 'piscando', bracoD: 'meio' }),
+    ],
+  },
+  {
+    tag: 'compact',
+    quadros: [
+      corpo(400, { olhar: [0, 1], bracoE: 'meio' }),
+      corpo(300, { olhar: [0, 1], bracoE: 'baixo', achatar: 1 }),
+      corpo(300, { olhar: [0, 1], bracoE: 'frente', achatar: 1 }),
+      corpo(300, { olhar: [0, 1], bracoE: 'baixo' }),
+      corpo(400, { olhar: [0, 1], bracoE: 'meio' }),
+      corpo(110, { olhos: 'piscando', bracoE: 'meio' }),
+    ],
   },
   {
     tag: 'alert',
-    direcao: 'forward',
     quadros: [
-      { pulo: 0, acesa: true },
-      { pulo: -3, acesa: true },
-      { pulo: -1, acesa: false },
-      { pulo: 0, acesa: true },
-    ].map(({ pulo, acesa }) =>
-      quadro(120, (c) => {
-        deslocar(c, 0, pulo);
-        desenharBichinho(c, { boca: 'o', bracoE: 'meio', bracoD: 'meio' });
-        desenharLampada(c, acesa);
-      }),
-    ),
+      corpo(100, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 2 }),
+      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -4, pernas: 'abertas' }),
+      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -6, pernas: 'curtas' }),
+      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -4, pernas: 'abertas' }),
+      corpo(110, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 2 }),
+      corpo(130, { ...ESPANTO, bracoE: 'cima', bracoD: 'cimaFora' }),
+      corpo(130, { ...ESPANTO, bracoE: 'cimaFora', bracoD: 'cima' }),
+      corpo(130, { ...ESPANTO, bracoE: 'cima', bracoD: 'cimaFora', achatar: 1 }),
+    ],
   },
   {
     tag: 'happy',
-    direcao: 'forward',
     quadros: [
-      { pulo: 0, achatar: 1, duracao: 120 },
-      { pulo: -3, achatar: 0, duracao: 100 },
-      { pulo: -6, achatar: 0, duracao: 100 },
-      { pulo: -4, achatar: 0, duracao: 100 },
-      { pulo: 0, achatar: 1, duracao: 120 },
-      { pulo: 0, achatar: 0, duracao: 160 },
-    ].map(({ pulo, achatar, duracao }, passo) =>
-      quadro(duracao, (c) => {
-        desenharConfete(c, passo);
-        deslocar(c, 0, pulo);
-        desenharBichinho(c, { olhos: 'feliz', boca: 'aberta', bracoE: 'cima', bracoD: 'cima', achatar });
-      }),
-    ),
+      ...pulo({ olhos: 'feliz' }, 4, BRACOS_DOBRADOS, 140),
+      corpo(900, { olhos: 'feliz', ...BRACOS_DOBRADOS }),
+      corpo(900, { olhos: 'feliz', achatar: 1 }),
+    ],
+  },
+  {
+    tag: 'stumble',
+    quadros: [
+      corpo(180, { pernas: 'passoA' }),
+      corpo(150, { ...ESPANTO, inclinacao: 2, pernas: 'passoA', ...BRACOS_DOBRADOS }),
+      corpo(170, { ...ESPANTO, inclinacao: 4, dx: 1, achatar: 1, pernas: 'passoA', bracoE: 'cima', bracoD: 'cima' }),
+      corpo(120, { olhos: 'x', inclinacao: 3, achatar: 4 }),
+      corpo(250, { olhos: 'semicerrado', achatar: 2, bracoE: 'meio' }),
+      corpo(400, { olhar: [-1, 0], inclinacao: -1 }),
+    ],
   },
   {
     tag: 'error',
-    direcao: 'forward',
-    quadros: [0, -1, 1, 0].map((tremida, i) =>
-      quadro(150, (c) => {
-        deslocar(c, tremida, 0);
-        desenharBichinho(c, { olhos: 'x', boca: 'triste' });
-        desenharNuvem(c, i % 2 === 0 ? 0 : 1);
-      }),
-    ),
+    quadros: [
+      corpo(80, { olhos: 'x', achatar: 1, dx: 2 }),
+      corpo(80, { olhos: 'x', achatar: 1, dx: -2 }),
+      corpo(80, { olhos: 'x', achatar: 1, dx: 2 }),
+      corpo(80, { olhos: 'x', achatar: 1, dx: -2 }),
+      corpo(500, { olhos: 'x', achatar: 1 }),
+      corpo(600, { olhos: 'x', achatar: 2 }),
+    ],
+  },
+  {
+    tag: 'startle',
+    quadros: [
+      corpo(70, ESPANTO),
+      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -5, inclinacao: -3, pernas: 'abertas' }),
+      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -7, inclinacao: -3, pernas: 'curtas' }),
+      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -3, inclinacao: -2 }),
+      corpo(120, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 2, inclinacao: -2 }),
+      corpo(200, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 1, inclinacao: -1 }),
+      corpo(500, ESPANTO),
+    ],
   },
   {
     tag: 'drowsy',
-    direcao: 'forward',
     quadros: [
-      { olhos: 'semicerrado', boca: 'reta' },
-      { olhos: 'semicerrado', boca: 'bocejo' },
-      { olhos: 'piscando', boca: 'bocejo' },
-      { olhos: 'semicerrado', boca: 'reta' },
-    ].map((pose) => quadro(200, (c) => desenharBichinho(c, { ...pose, achatar: 1 }))),
+      corpo(800, { olhos: 'semicerrado', achatar: 1 }),
+      corpo(300, { olhos: 'semicerrado', achatar: 1, ...BRACOS_DOBRADOS }),
+      corpo(600, { olhos: 'fechado', achatar: -1, ...BRACOS_NO_AR }),
+      corpo(700, { olhos: 'semicerrado', achatar: 1 }),
+      corpo(500, { olhos: 'fechado', achatar: 2, inclinacao: 1 }),
+      corpo(150),
+    ],
   },
   {
     tag: 'sleep',
-    direcao: 'forward',
-    quadros: [0, 1, 2, 3].map((passo) =>
-      quadro(200, (c) => {
-        desenharDeitado(c, passo === 1 || passo === 2 ? 1 : 0);
-        desenharZs(c, passo);
-      }),
+    quadros: [7, 6, 5, 6].map((achatar, i) =>
+      corpo(i % 2 === 0 ? 1000 : 800, { achatar, dy: 4, olhos: 'fechado', pernas: 'encolhidas', bracoE: 'deitado', bracoD: 'deitado' }),
     ),
   },
+  {
+    tag: 'stretch',
+    quadros: [
+      corpo(150, { achatar: 7, dy: 4, olhos: 'fechado', pernas: 'encolhidas', bracoE: 'deitado', bracoD: 'deitado' }),
+      corpo(150, { achatar: 4, dy: 2, olhos: 'semicerrado', pernas: 'curtas' }),
+      corpo(200, { achatar: -2, olhos: 'fechado', bracoE: 'cima', bracoD: 'cima' }),
+      corpo(500, { achatar: -3, olhos: 'fechado', bracoE: 'cima', bracoD: 'cima' }),
+      corpo(200, { achatar: -1, olhos: 'semicerrado', ...BRACOS_NO_AR }),
+      corpo(300, { achatar: 1 }),
+    ],
+  },
+  {
+    tag: 'bye',
+    quadros: [
+      corpo(120, { olhos: 'feliz', bracoD: 'meio' }),
+      corpo(150, { olhos: 'feliz', bracoD: 'cima' }),
+      corpo(150, { olhos: 'feliz', bracoD: 'cimaFora' }),
+      corpo(150, { olhos: 'feliz', bracoD: 'cima' }),
+      corpo(150, { olhos: 'feliz', bracoD: 'cimaFora' }),
+      corpo(350, { olhos: 'fechado', achatar: 2, inclinacao: 2 }),
+    ],
+  },
+  {
+    tag: 'dangle',
+    quadros: [
+      corpo(170, { ...ESPANTO, bracoE: 'cima', bracoD: 'cima', dy: -3, pernas: 'pendurado1', inclinacao: 1 }),
+      corpo(170, { ...ESPANTO, bracoE: 'cima', bracoD: 'cima', dy: -3, pernas: 'pendurado1' }),
+      corpo(170, { ...ESPANTO, bracoE: 'cima', bracoD: 'cima', dy: -3, pernas: 'pendurado2', inclinacao: -1 }),
+      corpo(170, { ...ESPANTO, bracoE: 'cima', bracoD: 'cima', dy: -3, pernas: 'pendurado2' }),
+    ],
+  },
+  {
+    tag: 'jump',
+    quadros: [...pulo({}, 7, { bracoE: 'cima', bracoD: 'cima' }), corpo(150)],
+  },
+].map((animacao) => ({ ...animacao, largura: TAMANHO, altura: TAMANHO }));
+
+// ---------- Objetos compartilhados (skins/_comum) ----------
+// Cada objeto tem o próprio tamanho de quadro (até 24×24). A âncora do quadro é o centro da sua base.
+const objeto = (tag, largura, altura, duracoes, desenhar) => ({
+  tag,
+  largura,
+  altura,
+  quadros: duracoes.map((duracao, passo) => ({ duracao, desenhar: (c) => desenhar(c, passo) })),
+});
+
+// Linha reta, com 2 px de largura, entre dois pontos.
+function linha(c, [x0, y0], [x1, y1], cor) {
+  const passos = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+  for (let i = 0; i <= passos; i++) {
+    const t = passos === 0 ? 0 : i / passos;
+    const [x, y] = [Math.round(x0 + (x1 - x0) * t), Math.round(y0 + (y1 - y0) * t)];
+    retangulo(c, x, y, x + 1, y, cor);
+  }
+}
+
+// Lâmpada 16×18, piscando forte: acesa com raios longos, apagada, acesa, apagada.
+// Os raios ficam fora do contorno para continuarem finos.
+const BULBO = [[6, 9], [5, 10], [4, 11], [4, 11], [4, 11], [4, 11], [5, 10], [6, 9]];
+const DIRECOES_RAIOS = [[0, -1], [-0.7, -0.7], [0.7, -0.7], [-1, 0], [1, 0]];
+const COMPRIMENTO_RAIOS = [3, 0, 4, 0];
+
+function desenharLampada(c, passo) {
+  const acesa = COMPRIMENTO_RAIOS[passo] > 0;
+  BULBO.forEach(([x0, x1], i) => retangulo(c, x0, 6 + i, x1, 6 + i, acesa ? AMARELO : CINZA));
+  pontos(c, [[5, 8], [5, 9], [6, 7]], BRANCO);
+  retangulo(c, 6, 14, 9, 14, CINZA);
+  retangulo(c, 5, 15, 10, 15, CINZA);
+  retangulo(c, 6, 16, 9, 16, MARROM);
+  retangulo(c, 7, 17, 8, 17, CINZA);
+  contornar(c);
+  for (const [dx, dy] of DIRECOES_RAIOS) {
+    for (let r = 6; r < 6 + COMPRIMENTO_RAIOS[passo]; r++) pixel(c, Math.round(7.5 + dx * r), Math.round(9.5 + dy * r), AMARELO);
+  }
+}
+
+// Zzz 20×20: duas letras de idades diferentes, que sobem, crescem e somem.
+function desenharZs(c, passo) {
+  for (const deslocamento of [0, 2]) {
+    const idade = (passo + deslocamento) % 4;
+    const tamanho = [4, 5, 6, 7][idade];
+    const [x, y] = [2 + idade * 3, 14 - idade * 4];
+    retangulo(c, x, y, x + tamanho - 1, y, BRANCO);
+    retangulo(c, x, y + tamanho - 1, x + tamanho - 1, y + tamanho - 1, BRANCO);
+    for (let i = 1; i < tamanho - 1; i++) pixel(c, x + tamanho - 1 - i, y + i, BRANCO);
+  }
+  contornar(c);
+}
+
+// Confete 24×24: peças que caem 6 px por quadro e dão a volta (ciclo perfeito em 4 quadros).
+const CONFETES = [[2, 2, AMARELO], [7, 9, CORPO], [11, 15, BRANCO], [15, 4, SOMBRA], [19, 11, AMARELO], [22, 19, CORPO], [4, 17, CINZA], [13, 21, AMARELO], [20, 1, BRANCO]];
+
+function desenharConfete(c, passo) {
+  for (const [x, y, cor] of CONFETES) {
+    const caiu = (y + passo * 6) % 24;
+    if (passo % 2 === 0) retangulo(c, x, caiu, x + 1, caiu + 1, cor);
+    else retangulo(c, x, caiu, x + 2, caiu, cor);
+  }
+}
+
+// Fumaça (poeira) 24×16: nenhuma nos primeiros quadros, depois cresce e se desfaz.
+const NUVENS_FUMACA = [
+  [],
+  [[10, 12, 2], [14, 12, 2]],
+  [[7, 11, 3], [12, 9, 3], [17, 11, 3]],
+  [[5, 11, 3], [10, 8, 4], [15, 8, 4], [19, 11, 3]],
+  [[4, 8, 2], [20, 8, 2], [12, 4, 2]],
 ];
 
+function desenharFumaca(c, passo) {
+  for (const [x, y, r] of NUVENS_FUMACA[passo]) circulo(c, x, y, r, CINZA);
+  if (passo >= 2) pontos(c, [[9, 8], [10, 8]], BRANCO);
+  contornar(c);
+}
+
+// Nuvem de tempestade 24×18, ora com raio, ora com chuva (a chuva fica fora do contorno).
+function desenharNuvem(c, passo) {
+  const deslocamento = [[0, 0], [1, 0], [0, 0], [-1, 0]][passo];
+  for (const [x, y, r] of [[7, 7, 3], [12, 5, 4], [17, 7, 3]]) circulo(c, x + deslocamento[0], y, r, CINZA);
+  retangulo(c, 5 + deslocamento[0], 8, 19 + deslocamento[0], 10, CINZA);
+  pontos(c, [[10, 3], [11, 3], [6, 5]], BRANCO, deslocamento);
+  const raio = [[12, 11], [13, 11], [11, 12], [12, 12], [12, 13], [13, 13], [11, 14], [12, 14], [11, 15]];
+  if (passo % 2 === 1) pontos(c, raio, AMARELO, deslocamento);
+  contornar(c);
+  if (passo % 2 === 1) return;
+  for (const gota of [8, 12, 16]) {
+    const y = 12 + passo * 2 + (gota % 3);
+    retangulo(c, gota + deslocamento[0], y, gota + deslocamento[0], y + 1, CINZA);
+  }
+}
+
+// Engrenagem: `dentes` dentes regulares em volta de um corpo redondo, com furo no meio. Cada pixel é amostrado
+// em 4×4 pontos e só entra se mais da metade estiver dentro, o que deixa as bordas limpas. A luz vem do canto
+// superior esquerdo: o lado de baixo à direita usa o cinza médio.
+const AMOSTRAS = 4;
+
+function dentroDaEngrenagem(raio, angulo, { dentes, raioCorpo, raioPonta, fase }) {
+  const passoDente = 360 / dentes;
+  const noDente = (((angulo - fase) % passoDente) + passoDente) % passoDente < passoDente / 2;
+  return raio <= raioCorpo || (raio <= raioPonta && noDente);
+}
+
+function desenharEngrenagem(c, [cx, cy], engrenagem) {
+  for (let y = 0; y < c.h; y++) {
+    for (let x = 0; x < c.w; x++) {
+      let corpo = 0;
+      let furo = 0;
+      for (let i = 0; i < AMOSTRAS * AMOSTRAS; i++) {
+        const [dx, dy] = [x + ((i % AMOSTRAS) + 0.5) / AMOSTRAS - cx, y + (Math.floor(i / AMOSTRAS) + 0.5) / AMOSTRAS - cy];
+        const raio = Math.hypot(dx, dy);
+        const angulo = (Math.atan2(dy, dx) * 180) / Math.PI;
+        if (dentroDaEngrenagem(raio, angulo, engrenagem)) corpo++;
+        if (raio <= engrenagem.raioFuro) furo++;
+      }
+      const metade = (AMOSTRAS * AMOSTRAS) / 2;
+      if (furo > metade) pixel(c, x, y, CONTORNO);
+      else if (corpo > metade) pixel(c, x, y, x + 0.5 - cx + (y + 0.5 - cy) > 1.5 ? CINZA : CINZA_CLARO);
+    }
+  }
+}
+
+// Engrenagens 24×16, lado a lado e encaixadas: a maior (11×11, 8 dentes) gira num sentido e a menor
+// (7×7, 6 dentes) no outro. Em 4 quadros cada uma anda 1 dente, então o ciclo fecha sem salto.
+const GRANDE = { centro: [6.5, 9.5], dentes: 8, raioCorpo: 4, raioPonta: 5.5, raioFuro: 1.6, fase: 33.5, passo: 11.25 };
+const PEQUENA = { centro: [15.2, 6], dentes: 6, raioCorpo: 2.8, raioPonta: 3.8, raioFuro: 1.1, fase: 22.3, passo: -15 };
+
+function desenharEngrenagens(c, passo) {
+  for (const { centro, passo: giro, fase, ...forma } of [GRANDE, PEQUENA]) {
+    desenharEngrenagem(c, centro, { ...forma, fase: fase + passo * giro });
+  }
+  contornar(c);
+}
+
+// Notebook 24×13 de frente, com a tela virada para quem olha; `desenharTela` preenche a tela de 16×7 em (4, 2).
+const TELA = { x: 4, y: 2, w: 16, h: 7 };
+
+function desenharNotebook(c, corDaTela, desenharTela) {
+  retangulo(c, 3, 1, 20, 9, CINZA);
+  retangulo(c, TELA.x, TELA.y, TELA.x + TELA.w - 1, TELA.y + TELA.h - 1, corDaTela);
+  retangulo(c, 1, 10, 22, 11, BRANCO);
+  retangulo(c, 1, 11, 22, 11, CINZA);
+  desenharTela(c);
+  contornar(c);
+}
+
+const linhaDaTela = (i) => TELA.y + 1 + i * 2;
+
+// Terminal: ">" laranja e texto cinza; as linhas vão surgindo e o cursor pisca.
+const LINHAS_TERMINAL = [[5, 4], [3, 7], [6, 4]];
+const QUANTIDADE_TERMINAL = [1, 1, 2, 2, 3, 3];
+
+function desenharTerminal(c, passo) {
+  desenharNotebook(c, OLHO, (tela) => {
+    const quantidade = QUANTIDADE_TERMINAL[passo];
+    LINHAS_TERMINAL.slice(0, quantidade).forEach(([recuo, tamanho], i) => {
+      const y = linhaDaTela(i);
+      retangulo(tela, TELA.x + 1, y, TELA.x + 2, y, CORPO);
+      retangulo(tela, TELA.x + 2 + recuo, y, TELA.x + 1 + recuo + tamanho, y, CINZA);
+    });
+    const ultima = LINHAS_TERMINAL[quantidade - 1];
+    if (passo % 2 === 0) retangulo(tela, TELA.x + 3 + ultima[0] + ultima[1], linhaDaTela(quantidade - 1), TELA.x + 4 + ultima[0] + ultima[1], linhaDaTela(quantidade - 1), BRANCO);
+  });
+}
+
+// Editor: tela clara com linhas de código coloridas, recuadas, e um cursor que pisca no fim da última.
+const LINHAS_EDITOR = [[0, 6, CORPO], [2, 8, CINZA], [2, 5, AMARELO]];
+const QUANTIDADE_EDITOR = [1, 2, 2, 3, 3, 3];
+
+function desenharEditor(c, passo) {
+  desenharNotebook(c, BRANCO, (tela) => {
+    const quantidade = QUANTIDADE_EDITOR[passo];
+    LINHAS_EDITOR.slice(0, quantidade).forEach(([recuo, tamanho, cor], i) => {
+      retangulo(tela, TELA.x + 1 + recuo, linhaDaTela(i), TELA.x + recuo + tamanho, linhaDaTela(i), cor);
+    });
+    const [recuo, tamanho] = LINHAS_EDITOR[quantidade - 1];
+    if (passo % 2 === 0) pixel(tela, TELA.x + 2 + recuo + tamanho, linhaDaTela(quantidade - 1), OLHO);
+  });
+}
+
+// Lupa 20×20: o cabo sai da base e a lente varre devagar de um lado a outro.
+function desenharLupa(c, passo) {
+  const x = 11 + [0, 2, 0, -2][passo];
+  linha(c, [9, 19], [x - 1, 12], MARROM);
+  circulo(c, x, 8, 5, CINZA);
+  circulo(c, x, 8, 3, BRANCO);
+  pontos(c, [[x - 2, 6], [x - 1, 5]], CINZA);
+  contornar(c);
+}
+
+// Antena 16×20: o sinal sai da ponta em arcos que vão crescendo, devagar.
+function desenharAntena(c, passo) {
+  retangulo(c, 7, 12, 8, 19, CINZA);
+  retangulo(c, 6, 9, 9, 12, AMARELO);
+  pixel(c, 6, 9, BRANCO);
+  for (const raio of [4, 6, 8].slice(0, passo)) {
+    for (let y = 0; y <= 11; y++) {
+      for (let x = 0; x < c.w; x++) {
+        const [dx, dy] = [x - 7.5, y - 10.5];
+        const distancia = Math.hypot(dx, dy);
+        if (Math.abs(distancia - raio) < 0.6 && -dy / distancia > 0.5) pixel(c, x, y, BRANCO);
+      }
+    }
+  }
+  contornar(c);
+}
+
+// Papéis 20×16: uma folha pousa na pilha (cada folha tem o próprio contorno).
+function desenharFolha(c, x, y) {
+  retangulo(c, x - 1, y - 1, x + 10, y + 4, CONTORNO);
+  retangulo(c, x, y, x + 9, y + 3, BRANCO);
+  retangulo(c, x + 2, y + 2, x + 7, y + 2, CINZA);
+}
+
+function desenharPapeis(c, passo) {
+  desenharFolha(c, 4, 11);
+  desenharFolha(c, 5, 8);
+  desenharFolha(c, [6, 5, 5, 4][passo], [0, 3, 5, 5][passo]);
+}
+
+// Exclamação 12×16: treme.
+function desenharExclamacao(c, passo) {
+  const x = [0, -1, 1, 0][passo];
+  retangulo(c, 4 + x, 1, 7 + x, 6, AMARELO);
+  retangulo(c, 5 + x, 7, 6 + x, 9, AMARELO);
+  retangulo(c, 4 + x, 12, 7 + x, 13, AMARELO);
+  contornar(c);
+}
+
+const OBJETOS = [
+  objeto('lampada', 16, 18, [130, 110, 130, 110], desenharLampada),
+  objeto('zzz', 20, 20, [500, 500, 500, 500], desenharZs),
+  objeto('confete', 24, 24, [150, 150, 150, 150], desenharConfete),
+  objeto('fumaca', 24, 16, [500, 120, 150, 180, 300], desenharFumaca),
+  objeto('nuvem', 24, 18, [200, 200, 200, 200], desenharNuvem),
+  objeto('engrenagens', 24, 16, [450, 450, 450, 450], desenharEngrenagens),
+  objeto('engrenagens_lento', 24, 16, [800, 800, 800, 800], desenharEngrenagens),
+  objeto('terminal', 24, 13, [450, 450, 450, 450, 450, 450], desenharTerminal),
+  objeto('editor', 24, 13, [450, 450, 450, 450, 450, 450], desenharEditor),
+  objeto('lupa', 20, 20, [450, 450, 450, 450], desenharLupa),
+  objeto('antena', 16, 20, [450, 450, 450, 450], desenharAntena),
+  objeto('papeis', 20, 16, [400, 400, 400, 700], desenharPapeis),
+  objeto('exclamacao', 12, 16, [120, 120, 120, 120], desenharExclamacao),
+];
+
+// ---------- Onde cada objeto aparece ----------
+// O deslocamento leva a âncora (centro da base do quadro) para `ponto + deslocamento`.
+// O notebook fica em frente ao corpo, no chão, centrado: cobre a barriga e as pernas, nunca os olhos.
+const NOTEBOOK_DESLOCAMENTO = [-14, 13];
+const OBJETOS_POR_ANIMACAO = {
+  trabalhando: [{ tag: 'engrenagens', ponto: 'cabeca', deslocamento: [0, -2] }],
+  pensando: [{ tag: 'engrenagens_lento', ponto: 'cabeca', deslocamento: [0, -2] }],
+  ajudantes: [{ tag: 'engrenagens', ponto: 'cabeca', deslocamento: [0, -2] }],
+  martelando: [{ tag: 'terminal', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
+  escrevendo: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
+  investigando: [{ tag: 'lupa', ponto: 'mao', deslocamento: [0, 0] }],
+  internet: [{ tag: 'antena', ponto: 'cabeca', deslocamento: [0, 0] }],
+  organizando: [{ tag: 'papeis', ponto: 'mao', deslocamento: [3, 3] }],
+  alerta: [{ tag: 'lampada', ponto: 'cabeca', deslocamento: [0, -7] }],
+  sonolento: [{ tag: 'zzz', ponto: 'cabeca', deslocamento: [9, -4] }],
+  dormindo: [{ tag: 'zzz', ponto: 'cabeca', deslocamento: [9, 10] }],
+  feliz: [{ tag: 'confete', ponto: 'cabeca', deslocamento: [0, 6] }],
+  tropeco: [{ tag: 'fumaca', ponto: 'cabeca', deslocamento: [0, 20] }],
+  erro: [{ tag: 'nuvem', ponto: 'cabeca', deslocamento: [0, -3] }],
+  susto: [{ tag: 'exclamacao', ponto: 'cabeca', deslocamento: [0, -6] }],
+};
+
+// Garante que nenhum pixel de objeto sai do quadro do corpo (o frontend não desenha fora dele).
+function verificarObjetosNoQuadro(objetosJson, skin, objetosRenderizados) {
+  const porTag = new Map(objetosRenderizados.map((o) => [o.tag, o]));
+  for (const [animacao, lista] of Object.entries(objetosJson)) {
+    for (const { tag, ponto, deslocamento } of lista) {
+      const { largura, altura, celulas } = porTag.get(tag);
+      const x0 = Math.floor(skin[ponto][0] + deslocamento[0] - largura / 2);
+      const y0 = Math.round(skin[ponto][1] + deslocamento[1] - altura);
+      celulas.forEach(({ celula }, quadro) => {
+        for (let y = 0; y < altura; y++) {
+          for (let x = 0; x < largura; x++) {
+            const [mx, my] = [x0 + x, y0 + y];
+            if (opaco(celula, x, y) && (mx < 0 || my < 0 || mx >= TAMANHO || my >= TAMANHO)) {
+              throw new Error(`Objeto fora do quadro: ${animacao} > ${tag}, quadro ${quadro}, pixel (${mx}, ${my}).`);
+            }
+          }
+        }
+      });
+    }
+  }
+}
+
 // ---------- Montagem da folha ----------
-function montarFolha() {
-  const total = ANIMACOES.reduce((soma, a) => soma + a.quadros.length, 0);
-  const linhas = Math.ceil(total / COLUNAS);
-  const folha = criarCanvas(COLUNAS * TAMANHO, linhas * TAMANHO);
+// Uma linha por tag; cada tag usa o tamanho de quadro da sua animação.
+function renderizar(animacoes) {
+  return animacoes.map((animacao) => ({
+    ...animacao,
+    celulas: animacao.quadros.map(({ duracao, desenhar }) => {
+      const celula = criarCanvas(animacao.largura, animacao.altura);
+      desenhar(celula);
+      return { duracao, celula };
+    }),
+  }));
+}
+
+function montarFolha(renderizadas) {
+  const largura = Math.max(...renderizadas.map((a) => a.celulas.length * a.largura));
+  const altura = renderizadas.reduce((soma, a) => soma + a.altura, 0);
+  const folha = criarCanvas(largura, altura);
   const frames = [];
   const frameTags = [];
 
   let indice = 0;
-  for (const animacao of ANIMACOES) {
-    frameTags.push({ name: animacao.tag, from: indice, to: indice + animacao.quadros.length - 1, direction: animacao.direcao });
-    animacao.quadros.forEach(({ duracao, desenhar }, i) => {
-      const x = (indice % COLUNAS) * TAMANHO;
-      const y = Math.floor(indice / COLUNAS) * TAMANHO;
-      const celula = criarCanvas(TAMANHO, TAMANHO);
-      desenhar(celula);
-      copiar(celula, folha, x, y);
+  let y = 0;
+  for (const { tag, largura: w, altura: h, celulas } of renderizadas) {
+    frameTags.push({ name: tag, from: indice, to: indice + celulas.length - 1, direction: 'forward' });
+    celulas.forEach(({ duracao, celula }, i) => {
+      copiar(celula, folha, i * w, y);
       frames.push({
-        filename: `${animacao.tag}_${i}`,
-        frame: { x, y, w: TAMANHO, h: TAMANHO },
+        filename: `${tag}_${i}`,
+        frame: { x: i * w, y, w, h },
         rotated: false,
         trimmed: false,
-        spriteSourceSize: { x: 0, y: 0, w: TAMANHO, h: TAMANHO },
-        sourceSize: { w: TAMANHO, h: TAMANHO },
+        spriteSourceSize: { x: 0, y: 0, w, h },
+        sourceSize: { w, h },
         duration: duracao,
       });
       indice++;
     });
+    y += h;
   }
 
   const meta = {
     app: 'ClaudePet gen-sprite',
-    version: '1.0',
+    version: '2.0',
     image: 'sheet.png',
     format: 'RGBA8888',
     size: { w: folha.w, h: folha.h },
     scale: '1',
     frameTags,
   };
-  return { folha, json: { frames, meta }, primeiroQuadro: primeiroQuadroDe('idle') };
-}
-
-function primeiroQuadroDe(tag) {
-  const animacao = ANIMACOES.find((a) => a.tag === tag);
-  const celula = criarCanvas(TAMANHO, TAMANHO);
-  animacao.quadros[0].desenhar(celula);
-  return celula;
+  return { folha, json: { frames, meta } };
 }
 
 function copiar(origem, destino, x0, y0) {
@@ -378,7 +752,29 @@ function copiar(origem, destino, x0, y0) {
   }
 }
 
-// Ampliação por vizinho mais próximo, em escala inteira e centralizada.
+// ---------- Ícone ----------
+// Recorta o personagem num quadrado com margem e amplia por vizinho mais próximo, em escala inteira.
+function recortarQuadrado(origem, margem) {
+  const caixa = { x0: origem.w, y0: origem.h, x1: -1, y1: -1 };
+  for (let y = 0; y < origem.h; y++) {
+    for (let x = 0; x < origem.w; x++) {
+      if (!opaco(origem, x, y)) continue;
+      Object.assign(caixa, { x0: Math.min(caixa.x0, x), y0: Math.min(caixa.y0, y), x1: Math.max(caixa.x1, x), y1: Math.max(caixa.y1, y) });
+    }
+  }
+  const [largura, altura] = [caixa.x1 - caixa.x0 + 1, caixa.y1 - caixa.y0 + 1];
+  const lado = Math.max(largura, altura) + margem * 2;
+  const destino = criarCanvas(lado, lado);
+  const [sobraX, sobraY] = [Math.floor((lado - largura) / 2), Math.floor((lado - altura) / 2)];
+  for (let y = 0; y < altura; y++) {
+    for (let x = 0; x < largura; x++) {
+      const i = ((caixa.y0 + y) * origem.w + caixa.x0 + x) * 4;
+      destino.dados.set(origem.dados.subarray(i, i + 4), ((sobraY + y) * lado + sobraX + x) * 4);
+    }
+  }
+  return destino;
+}
+
 function ampliarCentralizado(origem, lado) {
   const escala = Math.floor(lado / origem.w);
   const margem = Math.floor((lado - origem.w * escala) / 2);
@@ -409,12 +805,12 @@ function crc32(bytes) {
 }
 
 function bloco(tipo, dados) {
-  const corpo = Buffer.concat([Buffer.from(tipo, 'ascii'), dados]);
+  const corpoDoBloco = Buffer.concat([Buffer.from(tipo, 'ascii'), dados]);
   const tamanho = Buffer.alloc(4);
   tamanho.writeUInt32BE(dados.length);
   const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(corpo));
-  return Buffer.concat([tamanho, corpo, crc]);
+  crc.writeUInt32BE(crc32(corpoDoBloco));
+  return Buffer.concat([tamanho, corpoDoBloco, crc]);
 }
 
 function codificarPng({ w, h, dados }) {
@@ -437,21 +833,36 @@ function codificarPng({ w, h, dados }) {
 
 // ---------- Saída ----------
 const SKIN = {
-  nome: 'Claude (provisório)',
+  nome: 'Claude',
   quadro: [TAMANHO, TAMANHO],
   escala: 3,
-  fps: 8,
-  cabeca: [24, 20],
-  mao: [35, 32],
+  fps: 8, // só vale para quadros sem `duration`; todos os nossos têm
+  cabeca: [24, 26], // topo do corpo, no centro
+  mao: [38, 33], // ponta do braço direito em repouso
   tags: {
     ocioso: 'idle',
-    trabalhando: 'work',
+    olhar_esquerda: 'look_left',
+    olhar_direita: 'look_right',
+    acenar: 'wave',
     pensando: 'think',
+    trabalhando: 'work',
+    martelando: 'work_bash',
+    escrevendo: 'work_write',
+    investigando: 'work_search',
+    internet: 'work_web',
+    ajudantes: 'helpers',
+    organizando: 'compact',
     alerta: 'alert',
     feliz: 'happy',
+    tropeco: 'stumble',
     erro: 'error',
+    susto: 'startle',
     sonolento: 'drowsy',
     dormindo: 'sleep',
+    espreguicar: 'stretch',
+    tchau: 'bye',
+    pendurado: 'dangle',
+    pulo: 'jump',
   },
 };
 
@@ -463,8 +874,20 @@ function gravar(caminho, conteudo) {
 
 const json = (objeto) => JSON.stringify(objeto, null, 2) + '\n';
 
-const { folha, json: sheetJson, primeiroQuadro } = montarFolha();
-gravar(join(PASTA_SKIN, 'sheet.png'), codificarPng(folha));
-gravar(join(PASTA_SKIN, 'sheet.json'), json(sheetJson));
+const corpoRenderizado = renderizar(ANIMACOES_CORPO);
+const objetosRenderizados = renderizar(OBJETOS);
+const objetosJson = OBJETOS_POR_ANIMACAO;
+verificarObjetosNoQuadro(objetosJson, SKIN, objetosRenderizados);
+
+const folhaCorpo = montarFolha(corpoRenderizado);
+gravar(join(PASTA_SKIN, 'sheet.png'), codificarPng(folhaCorpo.folha));
+gravar(join(PASTA_SKIN, 'sheet.json'), json(folhaCorpo.json));
 gravar(join(PASTA_SKIN, 'skin.json'), json(SKIN));
-gravar(CAMINHO_ICONE, codificarPng(ampliarCentralizado(primeiroQuadro, TAMANHO_ICONE)));
+
+const folhaObjetos = montarFolha(objetosRenderizados);
+gravar(join(PASTA_COMUM, 'sheet.png'), codificarPng(folhaObjetos.folha));
+gravar(join(PASTA_COMUM, 'sheet.json'), json(folhaObjetos.json));
+gravar(join(PASTA_COMUM, 'objetos.json'), json(objetosJson));
+
+const primeiroQuadroOcioso = corpoRenderizado[0].celulas[0].celula;
+gravar(CAMINHO_ICONE, codificarPng(ampliarCentralizado(recortarQuadrado(primeiroQuadroOcioso, 2), TAMANHO_ICONE)));

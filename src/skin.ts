@@ -1,12 +1,19 @@
 // Leitura e validação do skin.json e do JSON exportado pelo Aseprite.
-// As funções puras (parse*, resolveTag) não tocam em rede nem DOM.
+// A skin chega pronta do Rust (`load_skin`): aqui ela é validada e a imagem é decodificada.
+// As funções puras (parse*, resolveTag, assembleSkin) não tocam em rede nem DOM.
 
+import { asNumber, asPoint, asRecord, asText, isRecord, type Point } from "./json";
+import { type OverlayTable, parseOverlayTable } from "./overlays";
 import type { AnimName } from "./stateMachine";
+
+export type { Point };
 
 export const REQUIRED_ANIMS: readonly AnimName[] = ["ocioso", "trabalhando", "alerta", "dormindo", "feliz"];
 
 /** Animação ausente cai na mais próxima. As obrigatórias não têm substituta. */
 const FALLBACK: Readonly<Partial<Record<AnimName, AnimName>>> = {
+  olhar_esquerda: "ocioso",
+  olhar_direita: "ocioso",
   pensando: "trabalhando",
   martelando: "trabalhando",
   escrevendo: "trabalhando",
@@ -17,18 +24,17 @@ const FALLBACK: Readonly<Partial<Record<AnimName, AnimName>>> = {
   tropeco: "alerta",
   erro: "alerta",
   susto: "alerta",
+  pendurado: "susto",
   sonolento: "dormindo",
   acenar: "feliz",
   tchau: "feliz",
   espreguicar: "ocioso",
+  pulo: "feliz",
 };
-
-export type Point = readonly [number, number];
 
 export interface SkinConfig {
   nome: string;
   quadro: Point;
-  escala: number;
   fps: number;
   cabeca: Point;
   mao: Point;
@@ -47,35 +53,44 @@ export interface SheetFrame {
 
 export type Direction = "forward" | "reverse" | "pingpong";
 
-export interface LoadedSkin {
-  config: SkinConfig;
-  /** tag do Aseprite → quadros já na ordem de reprodução */
-  animations: ReadonlyMap<string, readonly SheetFrame[]>;
+/** Quadros por tag do Aseprite, já na ordem de reprodução. */
+export type Animations = ReadonlyMap<string, readonly SheetFrame[]>;
+
+/** Objetos compartilhados (`skins/_comum`): engrenagens, notebook, lâmpada, Zzz... */
+export interface ParsedCommon {
+  animations: Animations;
+  table: OverlayTable;
+}
+
+export interface CommonObjects extends ParsedCommon {
   image: HTMLImageElement;
 }
 
-type JsonRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is JsonRecord =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-function asRecord(value: unknown, where: string): JsonRecord {
-  if (!isRecord(value)) throw new Error(`${where}: esperava um objeto JSON.`);
-  return value;
+export interface ParsedSkin {
+  config: SkinConfig;
+  animations: Animations;
+  common: ParsedCommon | null;
 }
 
-function asNumber(value: unknown, where: string, min = 0): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < min) {
-    throw new Error(`${where}: esperava um número maior ou igual a ${min}.`);
-  }
-  return value;
+export interface LoadedSkin {
+  config: SkinConfig;
+  animations: Animations;
+  image: HTMLImageElement;
+  /** null quando o `_comum` não está disponível: a skin toca sem objetos. */
+  common: CommonObjects | null;
 }
 
-function asPoint(value: unknown, where: string, min = 0): Point {
-  if (!Array.isArray(value) || value.length !== 2) {
-    throw new Error(`${where}: esperava dois números, como [48, 48].`);
-  }
-  return [asNumber(value[0], `${where}[0]`, min), asNumber(value[1], `${where}[1]`, min)];
+/** Limites para skins de terceiros: uma skin enorme ou rápida demais travaria o mascote. */
+export const MAX_FRAME_SIZE = 256;
+export const MIN_FRAME_DURATION_MS = 16;
+export const MAX_FPS = 60;
+
+/** Ponto dentro do quadro (bordas incluídas). */
+function asPointInside(value: unknown, where: string, frame: Point): Point {
+  const point = asPoint(value, where);
+  asNumber(point[0], `${where}[0]`, 0, frame[0]);
+  asNumber(point[1], `${where}[1]`, 0, frame[1]);
+  return point;
 }
 
 export function parseSkin(json: unknown): SkinConfig {
@@ -88,13 +103,13 @@ export function parseSkin(json: unknown): SkinConfig {
     }
     tags.set(anim, tag);
   }
+  const quadro = asPoint(root.quadro, "skin.json > quadro", 1, MAX_FRAME_SIZE);
   return {
     nome: typeof root.nome === "string" ? root.nome : "sem nome",
-    quadro: asPoint(root.quadro, "skin.json > quadro", 1),
-    escala: asNumber(root.escala, "skin.json > escala", 1),
-    fps: asNumber(root.fps, "skin.json > fps", 1),
-    cabeca: asPoint(root.cabeca, "skin.json > cabeca"),
-    mao: asPoint(root.mao, "skin.json > mao"),
+    quadro,
+    fps: asNumber(root.fps, "skin.json > fps", 1, MAX_FPS),
+    cabeca: asPointInside(root.cabeca, "skin.json > cabeca", quadro),
+    mao: asPointInside(root.mao, "skin.json > mao", quadro),
     tags,
   };
 }
@@ -103,12 +118,12 @@ function parseFrame(raw: unknown, index: number): SheetFrame {
   const where = `sheet.json > frames[${index}]`;
   const item = asRecord(raw, where);
   const rect = asRecord(item.frame, `${where}.frame`);
-  const duration = item.duration === undefined ? null : asNumber(item.duration, `${where}.duration`, 1);
+  const duration = item.duration === undefined ? null : asNumber(item.duration, `${where}.duration`, MIN_FRAME_DURATION_MS);
   return {
     x: asNumber(rect.x, `${where}.frame.x`),
     y: asNumber(rect.y, `${where}.frame.y`),
-    w: asNumber(rect.w, `${where}.frame.w`, 1),
-    h: asNumber(rect.h, `${where}.frame.h`, 1),
+    w: asNumber(rect.w, `${where}.frame.w`, 1, MAX_FRAME_SIZE),
+    h: asNumber(rect.h, `${where}.frame.h`, 1, MAX_FRAME_SIZE),
     duration,
   };
 }
@@ -170,16 +185,6 @@ export function parseSheet(json: unknown): Map<string, SheetFrame[]> {
   return animations;
 }
 
-/** Nome do arquivo de imagem (meta.image). Só aceita nome simples, sem pastas. */
-export function sheetImageName(json: unknown): string {
-  const meta = asRecord(asRecord(json, "sheet.json").meta, "sheet.json > meta");
-  const image = meta.image;
-  if (typeof image !== "string" || !/^[\w][\w .-]*$/.test(image) || image.includes("..")) {
-    throw new Error("sheet.json > meta.image: esperava o nome de um arquivo de imagem, sem pastas.");
-  }
-  return image;
-}
-
 /** Tag do Aseprite para a animação, seguindo a cadeia de fallback. */
 export function resolveTag(skin: SkinConfig, anim: AnimName): string {
   const tried: AnimName[] = [];
@@ -213,33 +218,126 @@ export function framesFor(skin: LoadedSkin, anim: AnimName): { tag: string; fram
   return { tag, frames };
 }
 
-async function fetchJson(url: string): Promise<unknown> {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Não consegui abrir ${url} (HTTP ${response.status}).`);
+const PNG_DATA_URL_PREFIX = "data:image/png;base64,";
+
+export interface CommonPayload {
+  atlas: unknown;
+  objetos: unknown;
+  imagem: string;
+}
+
+/** O que o comando `load_skin` devolve (contrato com o Rust). */
+export interface SkinPayload {
+  nome: string;
+  manifesto: unknown;
+  atlas: unknown;
+  imagem: string;
+  comum: CommonPayload | null;
+}
+
+function asPngDataUrl(value: unknown, where: string): string {
+  if (typeof value !== "string" || !value.startsWith(PNG_DATA_URL_PREFIX) || value.length === PNG_DATA_URL_PREFIX.length) {
+    throw new Error(`${where}: esperava uma imagem PNG em data URL.`);
+  }
+  return value;
+}
+
+function parseCommonPayload(raw: unknown): CommonPayload | null {
+  if (raw === null || raw === undefined) return null;
+  const common = asRecord(raw, "load_skin > comum");
+  return {
+    atlas: common.atlas,
+    objetos: common.objetos,
+    imagem: asPngDataUrl(common.imagem, "load_skin > comum > imagem"),
+  };
+}
+
+/** Valida o retorno de `load_skin`, que vem de fora do WebView. */
+export function parseSkinPayload(raw: unknown): SkinPayload {
+  const root = asRecord(raw, "load_skin");
+  return {
+    nome: asText(root.nome, "load_skin > nome"),
+    manifesto: root.manifesto,
+    atlas: root.atlas,
+    imagem: asPngDataUrl(root.imagem, "load_skin > imagem"),
+    comum: parseCommonPayload(root.comum),
+  };
+}
+
+/** Quadros e tabela de objetos do `_comum`; lança se uma tag citada em objetos.json não existe. */
+function parseCommon(payload: CommonPayload): ParsedCommon {
+  const animations = parseSheet(payload.atlas);
+  const table = parseOverlayTable(payload.objetos);
+  for (const [anim, objects] of table) {
+    for (const { tag } of objects) {
+      if (!animations.has(tag)) {
+        throw new Error(`_comum: objetos.json usa a tag "${tag}" (animação "${anim}"), que não existe no sheet.json.`);
+      }
+    }
+  }
+  return { animations, table };
+}
+
+/** `_comum` inválido não derruba a skin: ela toca sem objetos, e o erro vai para o log. */
+function tryParseCommon(payload: CommonPayload | null): ParsedCommon | null {
+  if (payload === null) return null;
   try {
-    return await response.json();
-  } catch (cause) {
-    throw new Error(`${url} não é um JSON válido.`, { cause });
+    return parseCommon(payload);
+  } catch (error) {
+    console.error("[ClaudePet] Objetos compartilhados (_comum) inválidos; a skin vai tocar sem objetos.", error);
+    return null;
   }
 }
 
-async function loadImage(url: string): Promise<HTMLImageElement> {
+/** A parte pura de carregar uma skin: tudo, menos decodificar as imagens. */
+export function assembleSkin(payload: SkinPayload): ParsedSkin {
+  const config = parseSkin(payload.manifesto);
+  const animations = parseSheet(payload.atlas);
+  validateSkin(config, animations);
+  return { config, animations, common: tryParseCommon(payload.comum) };
+}
+
+/** Todo quadro de todas as tags precisa estar dentro da imagem já decodificada. */
+export function assertFramesInside(animations: Animations, image: { width: number; height: number }, what: string): void {
+  for (const [tag, frames] of animations) {
+    for (const frame of frames) {
+      if (frame.x + frame.w > image.width || frame.y + frame.h > image.height) {
+        throw new Error(
+          `${what}: um quadro da tag "${tag}" passa da borda da imagem (${image.width}x${image.height}).`,
+        );
+      }
+    }
+  }
+}
+
+async function decodeImage(url: string, what: string): Promise<HTMLImageElement> {
   const image = new Image();
   image.src = url;
   try {
     await image.decode();
   } catch (cause) {
-    throw new Error(`Não consegui carregar a imagem ${url}.`, { cause });
+    throw new Error(`Não consegui decodificar a imagem ${what}.`, { cause });
   }
   return image;
 }
 
-export async function loadSkin(baseUrl: string): Promise<LoadedSkin> {
-  const base = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
-  const config = parseSkin(await fetchJson(`${base}skin.json`));
-  const sheetJson = await fetchJson(`${base}sheet.json`);
-  const animations = parseSheet(sheetJson);
-  validateSkin(config, animations);
-  const image = await loadImage(`${base}${sheetImageName(sheetJson)}`);
-  return { config, animations, image };
+async function decodeCommon(parsed: ParsedCommon | null, payload: CommonPayload | null): Promise<CommonObjects | null> {
+  if (parsed === null || payload === null) return null;
+  try {
+    const image = await decodeImage(payload.imagem, "dos objetos compartilhados (_comum)");
+    assertFramesInside(parsed.animations, { width: image.naturalWidth, height: image.naturalHeight }, "_comum");
+    return { ...parsed, image };
+  } catch (error) {
+    console.error("[ClaudePet] Não consegui abrir a imagem dos objetos compartilhados; a skin vai tocar sem objetos.", error);
+    return null;
+  }
+}
+
+/** Valida o retorno de `load_skin` e decodifica as imagens. */
+export async function loadSkinFromPayload(raw: unknown): Promise<LoadedSkin> {
+  const payload = parseSkinPayload(raw);
+  const { config, animations, common } = assembleSkin(payload);
+  const image = await decodeImage(payload.imagem, `da skin "${config.nome}"`);
+  assertFramesInside(animations, { width: image.naturalWidth, height: image.naturalHeight }, "sheet.json");
+  return { config, animations, image, common: await decodeCommon(common, payload.comum) };
 }

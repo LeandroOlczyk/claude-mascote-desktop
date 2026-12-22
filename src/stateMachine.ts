@@ -7,6 +7,8 @@ export interface ClaudeEvent {
   detail: string | null;
   notificationType: string | null;
   receivedAt: number;
+  /** Nome da pasta do projeto. Payload antigo, sem o campo, vale null. */
+  project?: string | null;
 }
 
 export type PetState =
@@ -19,26 +21,38 @@ export type PetState =
   | "sonolento"
   | "dormindo";
 
-export type AnimName =
-  | "ocioso"
-  | "acenar"
-  | "pensando"
-  | "martelando"
-  | "escrevendo"
-  | "investigando"
-  | "internet"
-  | "ajudantes"
-  | "organizando"
-  | "alerta"
-  | "feliz"
-  | "tropeco"
-  | "erro"
-  | "susto"
-  | "sonolento"
-  | "dormindo"
-  | "espreguicar"
-  | "tchau"
-  | "trabalhando";
+/** O catálogo de animações lógicas, na ordem em que "Ver todas as animações" as toca. */
+export const ANIM_CATALOG = [
+  "ocioso",
+  "olhar_esquerda",
+  "olhar_direita",
+  "acenar",
+  "pensando",
+  "trabalhando",
+  "martelando",
+  "escrevendo",
+  "investigando",
+  "internet",
+  "ajudantes",
+  "organizando",
+  "alerta",
+  "feliz",
+  "tropeco",
+  "erro",
+  "susto",
+  "sonolento",
+  "dormindo",
+  "espreguicar",
+  "tchau",
+  "pendurado",
+  "pulo",
+] as const;
+
+export type AnimName = (typeof ANIM_CATALOG)[number];
+
+export function isAnimName(value: string): value is AnimName {
+  return (ANIM_CATALOG as readonly string[]).includes(value);
+}
 
 export interface Output {
   state: PetState;
@@ -56,17 +70,19 @@ export interface PetOptions {
   staleLampMs: number;
 }
 
+const MINUTE_MS = 60_000;
+
 const DEFAULT_OPTIONS: PetOptions = {
-  sleepAfterMs: 5 * 60_000,
-  drowsyToSleepMs: 60_000,
+  sleepAfterMs: 5 * MINUTE_MS,
+  drowsyToSleepMs: MINUTE_MS,
   celebrateMs: 3_000,
   errorMs: 5_000,
-  staleLampMs: 30 * 60_000,
+  staleLampMs: 30 * MINUTE_MS,
 };
 
 const DEFAULT_SESSION = "default";
 /** Sessão sem eventos por mais que isso é descartada do mapa. */
-const SESSION_TTL_MS = 30 * 60_000;
+const SESSION_TTL_MS = 30 * MINUTE_MS;
 const MAX_SESSIONS = 32;
 
 const PRIORITY: Record<PetState, number> = {
@@ -128,15 +144,22 @@ interface Session {
   state: SessionState;
   anim: AnimName;
   message: string | null;
+  /** Pasta do projeto da sessão (a clicar na lâmpada, é a janela a trazer). */
+  project: string | null;
   /** Quando o estado atual começou (usado por comemorando e erro). */
   since: number;
   lastEventAt: number;
   /** Ordem do último evento, para desempatar "o mais recente". */
   seq: number;
-  errosSeguidos: number;
 }
 
 type View = Pick<Output, "state" | "anim" | "message">;
+
+interface Ranked {
+  view: View;
+  seq: number;
+  session: Session;
+}
 
 interface SetEffect {
   kind: "set";
@@ -146,7 +169,6 @@ interface SetEffect {
   intro: AnimName | null;
   /** undefined: mantém a mensagem atual. */
   message: string | null | undefined;
-  errors: "add" | "reset" | "keep";
 }
 
 type Effect = SetEffect | { kind: "touch" } | { kind: "end" };
@@ -157,9 +179,9 @@ function set(
   state: SessionState,
   anim: AnimName | null,
   message: string | null | undefined,
-  extra: Partial<Pick<SetEffect, "intro" | "errors">> = {},
+  extra: Partial<Pick<SetEffect, "intro">> = {},
 ): SetEffect {
-  return { kind: "set", state, anim, message, intro: null, errors: "keep", ...extra };
+  return { kind: "set", state, anim, message, intro: null, ...extra };
 }
 
 const attention = (message: string): SetEffect => set("lampada", "alerta", message);
@@ -210,7 +232,6 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined): Effect | null {
     case "PostToolUseFailure":
       return set("trabalhando", null, ev.detail ? `Ops: ${ev.detail}` : "Ops!", {
         intro: "tropeco",
-        errors: "add",
       });
     case "PermissionRequest":
       return attention(permissionMessage(ev.toolName, ev.detail));
@@ -221,7 +242,7 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined): Effect | null {
     case "PreCompact":
       return set("trabalhando", "organizando", "Organizando a memória...");
     case "Stop":
-      return set("comemorando", "feliz", "Pronto!", { errors: "reset" });
+      return set("comemorando", "feliz", "Pronto!");
     case "StopFailure":
       return set("erro", "erro", ev.detail ? `Deu erro: ${ev.detail}` : "Deu erro");
     case "Interrupt":
@@ -244,18 +265,21 @@ export function isClaudeEvent(value: unknown): value is ClaudeEvent {
     nullableText(v.toolName) &&
     nullableText(v.detail) &&
     nullableText(v.notificationType) &&
-    typeof v.receivedAt === "number"
+    typeof v.receivedAt === "number" &&
+    (v.project === undefined || nullableText(v.project))
   );
 }
 
 export class PetMachine {
-  private readonly options: PetOptions;
+  private options: PetOptions;
   private readonly sessions = new Map<string, Session>();
   private seq = 0;
   /** A contagem do sono parte daqui (último evento de qualquer sessão). */
   private restBase: number;
   /** Mensagem exibida enquanto não há sessões ("Tchau!"). */
   private restMessage: string | null = null;
+  /** Última mensagem mostrada por um evento; o clique no mascote a repete. */
+  private lastMessage: string | null = null;
   private shown: View;
 
   constructor(
@@ -277,14 +301,48 @@ export class PetMachine {
     const wasAsleep = isAsleep(this.view().state);
     this.restMessage = null;
     this.restBase = t;
-    const intro = this.apply(key, effect, t);
+    const intro = this.apply(key, effect, t, ev.project ?? null);
     this.pruneSessions(t);
 
     const next = this.view();
+    if (next.message !== null) this.lastMessage = next.message;
     const shownIntro = wasAsleep ? "espreguicar" : intro;
     const unchanged = shownIntro === null && sameView(next, this.shown);
     this.shown = next;
     return unchanged ? null : { ...next, intro: shownIntro };
+  }
+
+  /**
+   * Clique simples no mascote: pulo e a última mensagem. null quando é ignorado:
+   * dormindo ou sonolento (só o duplo clique acorda) e com a lâmpada acesa (o clique traz a janela).
+   */
+  poke(): Output | null {
+    const view = this.view();
+    if (isAsleep(view.state) || view.state === "lampada") return null;
+    return { ...view, message: view.message ?? this.lastMessage, intro: "pulo" };
+  }
+
+  /** Duplo clique: acorda com espreguicar e zera o descanso. null quando já está acordado. */
+  wake(): Output | null {
+    if (!isAsleep(this.view().state)) return null;
+    this.restBase = this.now();
+    this.restMessage = null;
+    this.shown = this.view();
+    return { ...this.shown, intro: "espreguicar" };
+  }
+
+  /** Pasta do projeto da sessão que está com a lâmpada acesa; null sem lâmpada ou sem projeto. */
+  waitingProject(): string | null {
+    const top = this.top();
+    return top?.view.state === "lampada" ? top.session.project : null;
+  }
+
+  /** Minutos sem eventos até ficar sonolento (a configuração do menu). */
+  setSleepMinutes(minutes: number): void {
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      throw new RangeError(`Minutos até dormir inválidos: ${minutes}.`);
+    }
+    this.options = { ...this.options, sleepAfterMs: minutes * MINUTE_MS };
   }
 
   /** Avança os timers. Só devolve algo quando o que é exibido muda. */
@@ -300,15 +358,7 @@ export class PetMachine {
     return { ...this.view(), intro: null };
   }
 
-  sessionCount(): number {
-    return this.sessions.size;
-  }
-
-  errosSeguidos(sessionId: string): number {
-    return this.sessions.get(sessionId || DEFAULT_SESSION)?.errosSeguidos ?? 0;
-  }
-
-  private apply(key: string, effect: Effect, t: number): AnimName | null {
+  private apply(key: string, effect: Effect, t: number, project: string | null): AnimName | null {
     const prev = this.sessions.get(key);
     switch (effect.kind) {
       case "end":
@@ -316,6 +366,7 @@ export class PetMachine {
       case "touch":
         this.sessions.set(key, {
           ...(prev ?? newSession(t)),
+          project: project ?? prev?.project ?? null,
           lastEventAt: t,
           seq: ++this.seq,
         });
@@ -325,10 +376,10 @@ export class PetMachine {
           state: effect.state,
           anim: effect.anim ?? (prev?.state === "trabalhando" ? prev.anim : "trabalhando"),
           message: effect.message === undefined ? (prev?.message ?? null) : effect.message,
+          project: project ?? prev?.project ?? null,
           since: t,
           lastEventAt: t,
           seq: ++this.seq,
-          errosSeguidos: nextErrors(prev?.errosSeguidos ?? 0, effect.errors),
         });
         return effect.intro;
     }
@@ -354,15 +405,20 @@ export class PetMachine {
     return "tchau";
   }
 
-  private view(): View {
+  /** A sessão que manda na exibição: maior prioridade, e a mais recente no empate. */
+  private top(): Ranked | null {
     const t = this.now();
-    let best: { view: View; seq: number } | null = null;
+    let best: Ranked | null = null;
     for (const session of this.sessions.values()) {
       const view = this.effective(session, t);
-      if (best === null || outranks(view, session.seq, best)) best = { view, seq: session.seq };
+      if (best === null || outranks(view, session.seq, best)) best = { view, seq: session.seq, session };
     }
-    const top = best?.view ?? { ...IDLE, message: this.restMessage };
-    return top.state === "ocioso" ? this.withSleep(top, t) : top;
+    return best;
+  }
+
+  private view(): View {
+    const top = this.top()?.view ?? { ...IDLE, message: this.restMessage };
+    return top.state === "ocioso" ? this.withSleep(top, this.now()) : top;
   }
 
   /** Estado da sessão considerando expiração (comemorando/erro) e inatividade. */
@@ -396,24 +452,20 @@ function newSession(t: number): Session {
     state: "ocioso",
     anim: "ocioso",
     message: null,
+    project: null,
     since: t,
     lastEventAt: t,
     seq: 0,
-    errosSeguidos: 0,
   };
 }
 
-function nextErrors(current: number, mode: SetEffect["errors"]): number {
-  if (mode === "add") return current + 1;
-  return mode === "reset" ? 0 : current;
-}
-
-function outranks(view: View, seq: number, best: { view: View; seq: number }): boolean {
+function outranks(view: View, seq: number, best: Ranked): boolean {
   const diff = PRIORITY[view.state] - PRIORITY[best.view.state];
   return diff > 0 || (diff === 0 && seq > best.seq);
 }
 
-function isAsleep(state: PetState): boolean {
+/** Sonolento e dormindo: o clique simples não acorda. */
+export function isAsleep(state: PetState): boolean {
   return state === "sonolento" || state === "dormindo";
 }
 

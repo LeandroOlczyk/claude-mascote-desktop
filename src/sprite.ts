@@ -1,8 +1,12 @@
-// Toca as tags do Aseprite num canvas do tamanho do quadro.
-// O CSS amplia o canvas na escala da skin, com image-rendering: pixelated.
+// Toca as tags do Aseprite num canvas: o corpo, os objetos de `_comum` e os ajudantes.
+// O canvas tem o tamanho do layout em pixels da skin; o CSS o amplia na escala, com image-rendering: pixelated.
 // A lógica de "qual quadro e quando" fica em FramePlayer (sem DOM): um único
 // setTimeout pendente por vez, e nenhum quando não há o que animar.
 
+import { buildMasks, type FrameMask } from "./hitmask";
+import type { Point } from "./json";
+import { bodyPixel, type PetLayout } from "./layout";
+import { anchorPoint, HELPERS_ANIM, objectRect } from "./overlays";
 import { framesFor, type LoadedSkin, type SheetFrame } from "./skin";
 import type { AnimName } from "./stateMachine";
 
@@ -20,7 +24,7 @@ export class FramePlayer {
   private reducedMotion = false;
 
   constructor(
-    private readonly draw: (frame: SheetFrame) => void,
+    private readonly draw: (frame: SheetFrame, index: number) => void,
     private readonly scheduler: Scheduler,
     private readonly fallbackFrameMs: number,
   ) {}
@@ -46,6 +50,12 @@ export class FramePlayer {
     this.scheduleNext();
   }
 
+  /** Para de vez (a skin foi trocada): nenhum timer fica pendente. */
+  dispose(): void {
+    this.cancel();
+    this.onEnd = null;
+  }
+
   private start(tag: string, frames: readonly SheetFrame[], onEnd: (() => void) | null): void {
     this.cancel();
     this.tag = tag;
@@ -58,7 +68,7 @@ export class FramePlayer {
   private showFrame(index: number): void {
     this.index = index;
     const frame = this.frames[index];
-    if (frame !== undefined) this.draw(frame);
+    if (frame !== undefined) this.draw(frame, index);
   }
 
   private scheduleNext(): void {
@@ -94,51 +104,194 @@ export class FramePlayer {
   }
 }
 
-const browserScheduler: Scheduler = {
+
+export const browserScheduler: Scheduler = {
   setTimeout: (callback, ms) => window.setTimeout(callback, ms),
   clearTimeout: (handle) => window.clearTimeout(handle),
 };
 
-export class Sprite {
-  private readonly player: FramePlayer;
-
-  constructor(
-    canvas: HTMLCanvasElement,
-    private readonly skin: LoadedSkin,
-  ) {
-    const ctx = canvas.getContext("2d");
-    if (ctx === null) throw new Error("Este WebView não oferece canvas 2D.");
-
-    const [width, height] = skin.config.quadro;
+/** Lê a planilha uma vez e monta a máscara de cada quadro. null se o WebView não deixar ler os pixels. */
+function readMasks(skin: LoadedSkin): Map<SheetFrame, FrameMask> | null {
+  try {
+    const { naturalWidth: width, naturalHeight: height } = skin.image;
+    const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    canvas.style.width = `${width * skin.config.escala}px`;
-    canvas.style.height = `${height * skin.config.escala}px`;
-    // Redimensionar o canvas zera o contexto, então isto vem depois.
-    ctx.imageSmoothingEnabled = false;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (ctx === null) throw new Error("Este WebView não oferece canvas 2D.");
+    ctx.drawImage(skin.image, 0, 0);
+    return buildMasks(ctx.getImageData(0, 0, width, height).data, width, skin.animations);
+  } catch (error) {
+    console.error("[ClaudePet] Não consegui montar a máscara de cliques; o clique vale no quadro inteiro.", error);
+    return null;
+  }
+}
 
-    this.player = new FramePlayer(
-      (frame) => {
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(this.skin.image, frame.x, frame.y, frame.w, frame.h, 0, 0, width, height);
-      },
-      browserScheduler,
-      1000 / skin.config.fps,
-    );
+/** Uma skin pronta para tocar: layout, escala, máscaras e o player dela. */
+interface Stage {
+  skin: LoadedSkin;
+  layout: PetLayout;
+  scale: number;
+  masks: Map<SheetFrame, FrameMask> | null;
+  player: FramePlayer;
+}
+
+interface DrawnFrame {
+  frame: SheetFrame;
+  index: number;
+}
+
+export class Sprite {
+  private readonly ctx: CanvasRenderingContext2D;
+  /** null até a primeira skin carregar: as chamadas de tocar só guardam o pedido. */
+  private stage: Stage | null = null;
+  private loopAnim: AnimName = "ocioso";
+  /** Animação lógica em cena (a intro enquanto ela toca): decide objetos e ajudantes. */
+  private shownAnim: AnimName = "ocioso";
+  private introActive = false;
+  private drawn: DrawnFrame | null = null;
+  private reducedMotion = false;
+  private frameListener: (() => void) | null = null;
+
+  constructor(private readonly canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext("2d");
+    if (ctx === null) throw new Error("Este WebView não oferece canvas 2D.");
+    this.ctx = ctx;
   }
 
+  /** Troca a skin, o layout ou a escala sem recarregar a página, e retoma a animação pedida. */
+  setSkin(skin: LoadedSkin, layout: PetLayout, scale: number): void {
+    const previous = this.stage;
+    previous?.player.dispose();
+    this.canvas.width = layout.width;
+    this.canvas.height = layout.height;
+    this.canvas.style.width = `${layout.width * scale}px`;
+    this.canvas.style.height = `${layout.height * scale}px`;
+    // Redimensionar o canvas zera o contexto, então isto vem depois.
+    this.ctx.imageSmoothingEnabled = false;
+
+    const player = new FramePlayer((frame, index) => this.draw(frame, index), browserScheduler, 1000 / skin.config.fps);
+    player.setReducedMotion(this.reducedMotion);
+    const masks = previous !== null && previous.skin === skin ? previous.masks : readMasks(skin);
+    this.stage = { skin, layout, scale, masks, player };
+    this.drawn = null;
+    this.introActive = false;
+    this.play(this.loopAnim);
+  }
+
+  /** Toca em loop, interrompendo uma intro em andamento. */
   play(anim: AnimName): void {
-    const { tag, frames } = framesFor(this.skin, anim);
-    this.player.loop(tag, frames);
+    this.loopAnim = anim;
+    this.introActive = false;
+    this.startLoop(anim);
+  }
+
+  /** Troca o loop sem cortar uma intro: se há intro, o novo loop começa quando ela acabar. */
+  setLoop(anim: AnimName): void {
+    this.loopAnim = anim;
+    if (!this.introActive) this.startLoop(anim);
   }
 
   /** Toca uma vez e, no fim, passa para o loop de `then`. */
   playIntro(intro: AnimName, then: AnimName): void {
-    const { tag, frames } = framesFor(this.skin, intro);
-    this.player.once(tag, frames, () => this.play(then));
+    this.loopAnim = then;
+    if (this.stage === null) return;
+    const { tag, frames } = framesFor(this.stage.skin, intro);
+    this.introActive = true;
+    this.shownAnim = intro;
+    this.stage.player.once(tag, frames, () => {
+      this.introActive = false;
+      this.startLoop(this.loopAnim);
+    });
+    this.redraw();
+  }
+
+  /** Tag do Aseprite que a animação usa nesta skin (já com o fallback); null sem skin. */
+  tagFor(anim: AnimName): string | null {
+    return this.stage === null ? null : framesFor(this.stage.skin, anim).tag;
   }
 
   setReducedMotion(reduced: boolean): void {
-    this.player.setReducedMotion(reduced);
+    this.reducedMotion = reduced;
+    this.stage?.player.setReducedMotion(reduced);
+  }
+
+  /** Chamado a cada quadro desenhado (o clique por pixel refaz o teste aqui). */
+  onFrameDrawn(listener: () => void): void {
+    this.frameListener = listener;
+  }
+
+  /** true se o ponto da janela (px lógicos) está sobre um pixel não transparente do corpo. */
+  hitTest(x: number, y: number): boolean {
+    const { stage, drawn } = this;
+    if (stage === null || drawn === null) return false;
+    const origin = this.canvasOrigin();
+    const [px, py] = bodyPixel([x, y], origin, stage.scale, stage.layout.body);
+    const mask = stage.masks?.get(drawn.frame);
+    if (mask !== undefined) return mask.hit(px, py);
+    return px >= 0 && py >= 0 && px < drawn.frame.w && py < drawn.frame.h;
+  }
+
+  /** Centro do corpo em pixels lógicos da janela; null sem skin. */
+  bodyCenter(): Point | null {
+    if (this.stage === null) return null;
+    const { skin, layout, scale } = this.stage;
+    const [left, top] = this.canvasOrigin();
+    return [
+      left + (layout.body[0] + skin.config.quadro[0] / 2) * scale,
+      top + (layout.body[1] + skin.config.quadro[1] / 2) * scale,
+    ];
+  }
+
+  private canvasOrigin(): Point {
+    const rect = this.canvas.getBoundingClientRect();
+    return [rect.left, rect.top];
+  }
+
+  private startLoop(anim: AnimName): void {
+    if (this.stage === null) return;
+    this.shownAnim = anim;
+    const { tag, frames } = framesFor(this.stage.skin, anim);
+    this.stage.player.loop(tag, frames);
+    this.redraw();
+  }
+
+  /** Redesenha o quadro atual: trocar de animação lógica pode mudar os objetos sem mudar de tag. */
+  private redraw(): void {
+    if (this.drawn !== null) this.draw(this.drawn.frame, this.drawn.index);
+  }
+
+  private draw(frame: SheetFrame, index: number): void {
+    const stage = this.stage;
+    if (stage === null) return;
+    const { skin, layout } = stage;
+    this.ctx.clearRect(0, 0, layout.width, layout.height);
+    if (this.shownAnim === HELPERS_ANIM) this.drawHelpers(stage, index);
+    this.ctx.drawImage(skin.image, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
+    this.drawObjects(stage, index);
+    this.drawn = { frame, index };
+    this.frameListener?.();
+  }
+
+  private drawObjects({ skin, layout }: Stage, index: number): void {
+    const common = skin.common;
+    if (common === null) return;
+    for (const object of common.table.get(this.shownAnim) ?? []) {
+      const frames = common.animations.get(object.tag);
+      const frame = frames?.[index % (frames.length || 1)];
+      if (frame === undefined) continue;
+      const rect = objectRect(anchorPoint(skin.config, object.ponto), object.deslocamento, { w: frame.w, h: frame.h });
+      this.ctx.drawImage(common.image, frame.x, frame.y, frame.w, frame.h, layout.body[0] + rect.x, layout.body[1] + rect.y, frame.w, frame.h);
+    }
+  }
+
+  /** Cópias do corpo em metade da escala (a tag de `trabalhando`), cada uma meio quadro adiante. */
+  private drawHelpers({ skin, layout }: Stage, index: number): void {
+    const { frames } = framesFor(skin, "trabalhando");
+    layout.helperSlots.forEach((slot, slotIndex) => {
+      const frame = frames[(index + slotIndex) % frames.length];
+      if (frame === undefined) return;
+      this.ctx.drawImage(skin.image, frame.x, frame.y, frame.w, frame.h, slot.x, slot.y, slot.w, slot.h);
+    });
   }
 }

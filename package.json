@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && node --test tools/skin-claude.test.mjs",
     "tauri": "tauri",
     "gen:sprite": "node tools/gen-sprite.mjs"
   },

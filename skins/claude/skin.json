@@ -1,5 +1,5 @@
 {
-  "nome": "Claude (provisório)",
+  "nome": "Claude",
   "quadro": [
     48,
     48
@@ -8,20 +8,35 @@
   "fps": 8,
   "cabeca": [
     24,
-    20
+    26
   ],
   "mao": [
-    35,
-    32
+    38,
+    33
   ],
   "tags": {
     "ocioso": "idle",
-    "trabalhando": "work",
+    "olhar_esquerda": "look_left",
+    "olhar_direita": "look_right",
+    "acenar": "wave",
     "pensando": "think",
+    "trabalhando": "work",
+    "martelando": "work_bash",
+    "escrevendo": "work_write",
+    "investigando": "work_search",
+    "internet": "work_web",
+    "ajudantes": "helpers",
+    "organizando": "compact",
     "alerta": "alert",
     "feliz": "happy",
+    "tropeco": "stumble",
     "erro": "error",
+    "susto": "startle",
     "sonolento": "drowsy",
-    "dormindo": "sleep"
+    "dormindo": "sleep",
+    "espreguicar": "stretch",
+    "tchau": "bye",
+    "pendurado": "dangle",
+    "pulo": "jump"
   }
 }

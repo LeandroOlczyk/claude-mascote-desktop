@@ -6,17 +6,18 @@
 //! - qualquer formato inesperado aborta antes de escrever, sem criar nem o backup;
 //! - quando há mudança, o original vai para um backup e o novo conteúdo entra por rename atômico.
 
-use std::ffi::OsStr;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use crate::config;
+use crate::app_log::{self, Level};
+use crate::fs_atomic::{self, sibling_with_suffix, write_and_sync, AtomicWriteError};
 use crate::DEFAULT_PORT;
+use crate::{backups, config};
 
 const INSTALL_FLAG: &str = "--install-hooks";
 const UNINSTALL_FLAG: &str = "--uninstall-hooks";
@@ -252,9 +253,47 @@ fn run_cli_with_env(args: &[String], env: impl Fn(&str) -> Option<String>) -> Op
         }
         Err(error) => {
             eprintln!("{error}");
+            // Chamado pelo instalador não há console: o motivo fica no log.
+            app_log::record(Level::Error, "hooks", &error.to_string());
             EXIT_FAILURE
         }
     })
+}
+
+/// Balão depois de reinstalar (sem caminho nem jargão; o detalhe vai para o log).
+pub const REINSTALL_DONE: &str = "Pronto! Reabra o Claude Code para o mascote voltar a reagir.";
+pub const REINSTALL_FAILED: &str = "Não consegui reinstalar. Feche o Claude Code e tente de novo.";
+
+/// "Reinstalar hooks do Claude Code" da bandeja: a mesma instalação do `--install-hooks`, na porta
+/// em que o app está aberto, com o shell detectado e no settings.json do usuário. Devolve o texto
+/// do balão; o resumo completo (caminhos, backup ou o erro) vai para o log.
+pub fn reinstall(port: u16) -> Result<String, String> {
+    let env = config::process_env;
+    let path = resolve_settings_path(None, env).map_err(|error| {
+        log_error!("hooks", "falha ao reinstalar: {error}");
+        REINSTALL_FAILED.to_owned()
+    })?;
+    let shell = detect_shell(env, |candidate| candidate.is_file());
+    reinstall_at(&path, port, shell)
+}
+
+fn reinstall_at(path: &Path, port: u16, shell: Shell) -> Result<String, String> {
+    let outcome = install_in_file(path, port, shell).map_err(|error| {
+        log_error!("hooks", "falha ao reinstalar: {error}");
+        REINSTALL_FAILED.to_owned()
+    })?;
+    log_info!(
+        "hooks",
+        "{} Porta {port}, shell {}.",
+        summary(
+            path,
+            &outcome,
+            "Hooks do ClaudePet reinstalados em",
+            "Os hooks do ClaudePet já estavam instalados em"
+        ),
+        shell.label()
+    );
+    Ok(REINSTALL_DONE.to_owned())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -695,7 +734,21 @@ fn update_settings_file(
         .map(|bytes| create_backup(path, bytes, unix_seconds()))
         .transpose()?;
     save(path, &updated)?;
+    if backup.is_some() {
+        prune_old_backups(path);
+    }
     Ok(Outcome::Saved { backup })
+}
+
+/// Mantém só os backups mais recentes. Falhar aqui não desfaz a gravação: só vai para o log.
+fn prune_old_backups(path: &Path) {
+    if let Err(error) = backups::prune(path, backups::KEEP) {
+        log_error!(
+            "hooks",
+            "Não consegui conferir os backups antigos de {}: {error}",
+            path.display()
+        );
+    }
 }
 
 /// Se o settings.json é um link simbólico, devolve o arquivo real: o backup e o rename agem nele,
@@ -790,43 +843,17 @@ fn backup_suffix(unix_secs: u64, attempt: u32) -> String {
     }
 }
 
-/// Grava num temporário da mesma pasta e troca por rename, para nunca deixar o arquivo pela metade.
+/// Grava de forma atômica: um erro no meio nunca deixa o arquivo pela metade.
 fn save(path: &Path, settings: &Value) -> Result<(), HooksError> {
-    let failed = |source: io::Error, leftover_temp: Option<PathBuf>| HooksError::Save {
+    let failed = |error: AtomicWriteError| HooksError::Save {
         path: path.to_path_buf(),
-        source,
-        leftover_temp,
+        source: error.source,
+        leftover_temp: error.leftover_temp,
     };
-    let mut contents =
-        serde_json::to_vec_pretty(settings).map_err(|error| failed(error.into(), None))?;
+    let mut contents = serde_json::to_vec_pretty(settings)
+        .map_err(|error| failed(io::Error::from(error).into()))?;
     contents.push(b'\n');
-    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        fs::create_dir_all(dir).map_err(|error| failed(error, None))?;
-    }
-    let temp = sibling_with_suffix(path, &format!(".claudepet-tmp-{}", std::process::id()));
-    File::create(&temp)
-        .and_then(|file| write_and_sync(file, &contents))
-        .and_then(|()| fs::rename(&temp, path))
-        .map_err(|error| {
-            // O original segue intacto; falta só limpar o temporário, se ele chegou a existir.
-            let left_behind = fs::remove_file(&temp)
-                .is_err_and(|cleanup| cleanup.kind() != io::ErrorKind::NotFound);
-            failed(error, left_behind.then(|| temp.clone()))
-        })
-}
-
-fn write_and_sync(mut file: File, contents: &[u8]) -> io::Result<()> {
-    file.write_all(contents)?;
-    file.sync_all()
-}
-
-fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path
-        .file_name()
-        .map(OsStr::to_os_string)
-        .unwrap_or_default();
-    name.push(suffix);
-    path.with_file_name(name)
+    fs_atomic::write(path, &contents).map_err(failed)
 }
 
 fn unix_seconds() -> u64 {
@@ -1000,6 +1027,40 @@ mod tests {
         for (event, _) in PET_EVENTS {
             assert_eq!(pet_commands(&settings, event).len(), 1, "{event}");
         }
+    }
+
+    #[test]
+    fn backup_novo_deixa_so_os_cinco_mais_recentes() {
+        let dir = TempDir::new().unwrap();
+        let path = settings_file(&dir, &pretty(&user_settings()));
+        for secs in 1..=6 {
+            fs::write(
+                dir.path()
+                    .join(format!("settings.json.claudepet-backup-{secs}")),
+                b"{}",
+            )
+            .unwrap();
+        }
+        fs::write(dir.path().join("notas.claudepet-backup-1"), b"meu").unwrap();
+
+        let outcome = install_in_file(&path, DEFAULT_PORT, Shell::Bash).unwrap();
+
+        let Outcome::Saved {
+            backup: Some(newest),
+        } = outcome
+        else {
+            panic!("esperava um backup novo: {outcome:?}");
+        };
+        let backups = backups_in(dir.path());
+        assert_eq!(backups.len(), 6, "{backups:?}"); // 5 do settings.json + o arquivo do usuário
+        assert!(backups.contains(&newest));
+        for secs in 1..=2 {
+            assert!(!dir
+                .path()
+                .join(format!("settings.json.claudepet-backup-{secs}"))
+                .exists());
+        }
+        assert!(dir.path().join("notas.claudepet-backup-1").exists());
     }
 
     #[test]
@@ -1699,5 +1760,38 @@ mod tests {
             Some(PathBuf::from("casa").join(".claude").join("settings.json"))
         );
         assert_eq!(default_settings_path(fake_env(&[])), None);
+    }
+
+    #[test]
+    fn reinstalar_instala_e_o_balao_nao_tem_caminho_nem_jargao() {
+        let dir = TempDir::new().unwrap();
+        let original = pretty(&user_settings());
+        let path = settings_file(&dir, &original);
+
+        let first = reinstall_at(&path, 47900, Shell::Bash).unwrap();
+        let second = reinstall_at(&path, 47900, Shell::Bash).unwrap();
+
+        assert_eq!(first, REINSTALL_DONE);
+        assert_eq!(second, REINSTALL_DONE);
+        let settings = read_json(&path);
+        assert_eq!(settings["model"], "opus");
+        assert!(pet_commands(&settings, "Stop")[0].contains("127.0.0.1:47900"));
+        assert_eq!(backups_in(dir.path()).len(), 1);
+    }
+
+    #[test]
+    fn reinstalar_com_json_invalido_nao_altera_e_diz_o_que_fazer() {
+        let dir = TempDir::new().unwrap();
+        let path = settings_file(&dir, b"{ \"hooks\": ");
+
+        let error = reinstall_at(&path, 47900, Shell::Bash).unwrap_err();
+
+        assert_eq!(error, REINSTALL_FAILED);
+        assert!(
+            !error.contains(".json") && !error.contains("hook"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"{ \"hooks\": ");
+        assert!(backups_in(dir.path()).is_empty());
     }
 }

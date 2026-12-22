@@ -1,25 +1,53 @@
-//! Configuração do app em `%APPDATA%\ClaudePet\config.json`: hoje só a porta do servidor local.
+//! Configuração do app em `%APPDATA%\ClaudePet\config.json`: a porta do servidor local e as
+//! preferências do mascote (personagem, tamanho, canto, sono, balão, não perturbe).
 //!
 //! O arquivo é do usuário e pode ter outras chaves, então a gravação mescla e nunca sobrescreve
-//! um JSON inválido. A leitura e a mesclagem são puras; só `load_port` e `save_port` fazem E/S,
-//! e ambas recebem o caminho (os testes usam pasta temporária, nunca o `%APPDATA%` real).
+//! um JSON inválido. Um valor inválido vale o padrão só daquela chave, e o arquivo só é reescrito
+//! quando o usuário muda algo. A interpretação é pura; as funções de E/S recebem o caminho (os
+//! testes usam pasta temporária, nunca o `%APPDATA%` real).
 
 use std::fmt;
-use std::fs;
-use std::io;
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use std::sync::{Mutex, PoisonError};
 
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+use crate::fs_atomic;
+use crate::skins;
+use crate::window_pos::{Corner, Point};
 use crate::DEFAULT_PORT;
 
 const APP_DIR: &str = "ClaudePet";
 const FILE_NAME: &str = "config.json";
 const PORT_KEY: &str = "porta";
+const CHARACTER_KEY: &str = "personagem";
+const SCALE_KEY: &str = "escala";
+const CORNER_KEY: &str = "canto";
+const POSITION_KEY: &str = "posicao";
+const SLEEP_KEY: &str = "minutosParaDormir";
+const BUBBLE_KEY: &str = "balao";
+const DND_KEY: &str = "naoPerturbe";
 const UTF8_BOM: char = '\u{feff}';
+/// Maior config.json aceito (o do app tem poucas dezenas de bytes).
+const MAX_FILE_BYTES: u64 = 64 * 1024;
 
 /// Menor porta aceita: abaixo disso são portas reservadas do sistema.
 pub const MIN_PORT: u16 = 1024;
+
+/// Personagem padrão (e para onde o app volta se o configurado não abre).
+pub const DEFAULT_CHARACTER: &str = "claude";
+/// Tamanhos oferecidos no menu (multiplicam os pixels da arte).
+pub const SCALES: [u8; 3] = [2, 3, 4];
+/// Faixa aceita de minutos sem eventos até o mascote ficar sonolento.
+pub const SLEEP_MINUTES: std::ops::RangeInclusive<u8> = 1..=30;
+
+/// Uma gravação por vez: a thread do arrasto e o menu da bandeja podem salvar juntos, e cada um
+/// lê, mescla e grava o arquivo inteiro.
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Problema ao ler ou gravar o config.json. As mensagens dizem o que fazer e nunca mostram
 /// o conteúdo do arquivo.
@@ -29,6 +57,7 @@ pub enum ConfigError {
     NotObject,
     MissingPort,
     InvalidPort,
+    TooLarge,
     Read(io::Error),
     Write(io::Error),
 }
@@ -50,6 +79,11 @@ impl fmt::Display for ConfigError {
                 f,
                 "\"{PORT_KEY}\" precisa ser um número inteiro entre {MIN_PORT} e {}",
                 u16::MAX
+            ),
+            ConfigError::TooLarge => write!(
+                f,
+                "o arquivo passa de {} KB. Apague-o e escolha as opções de novo pela bandeja",
+                MAX_FILE_BYTES / 1024
             ),
             ConfigError::Read(source) => write!(f, "não foi possível ler: {source}"),
             ConfigError::Write(source) => write!(
@@ -88,9 +122,14 @@ fn parse_object(text: &str) -> Result<Map<String, Value>, ConfigError> {
     }
 }
 
+/// `%APPDATA%\ClaudePet`, ou `None` se `APPDATA` não existe.
+pub fn app_data_dir(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    env("APPDATA").map(|dir| PathBuf::from(dir).join(APP_DIR))
+}
+
 /// `%APPDATA%\ClaudePet\config.json`, ou `None` se `APPDATA` não existe.
 pub fn config_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    env("APPDATA").map(|dir| PathBuf::from(dir).join(APP_DIR).join(FILE_NAME))
+    app_data_dir(env).map(|dir| dir.join(FILE_NAME))
 }
 
 /// Variável de ambiente do processo; vazia conta como ausente.
@@ -104,8 +143,9 @@ pub fn configured_port(env: impl Fn(&str) -> Option<String>) -> u16 {
     match config_path(env) {
         Some(path) => load_port(&path),
         None => {
-            eprintln!(
-                "[config] A variável APPDATA está vazia; usando a porta padrão {DEFAULT_PORT}."
+            log_error!(
+                "config",
+                "A variável APPDATA está vazia; usando a porta padrão {DEFAULT_PORT}."
             );
             DEFAULT_PORT
         }
@@ -127,15 +167,17 @@ fn load_port(path: &Path) -> u16 {
     match read_port(path) {
         Ok(Some(port)) => port,
         Ok(None) => {
-            eprintln!(
-                "[config] {} não existe; usando a porta padrão {DEFAULT_PORT}.",
+            log_info!(
+                "config",
+                "{} não existe; usando a porta padrão {DEFAULT_PORT}.",
                 path.display()
             );
             DEFAULT_PORT
         }
         Err(error) => {
-            eprintln!(
-                "[config] {}: {error}. Usando a porta padrão {DEFAULT_PORT}.",
+            log_error!(
+                "config",
+                "{}: {error}. Usando a porta padrão {DEFAULT_PORT}.",
                 path.display()
             );
             DEFAULT_PORT
@@ -146,38 +188,271 @@ fn load_port(path: &Path) -> u16 {
 /// Grava a porta no config.json, mantendo as outras chaves. Com o arquivo inválido, não grava
 /// nada. Se a porta já é essa, não reescreve o arquivo.
 pub fn save_port(path: &Path, port: u16) -> Result<(), ConfigError> {
+    save_patch(path, &[(PORT_KEY, port.into())])
+}
+
+/// Mescla as chaves no config.json, preservando as outras (inclusive as desconhecidas). Com o
+/// arquivo inválido, não grava nada; se nada muda, não reescreve.
+pub fn save_patch(path: &Path, patch: &[(&str, Value)]) -> Result<(), ConfigError> {
+    let _one_writer = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let mut object = match read_text(path)? {
         Some(text) => parse_object(&text)?,
         None => Map::new(),
     };
-    if object.get(PORT_KEY).and_then(Value::as_u64) == Some(u64::from(port)) {
+    let changed = patch.iter().fold(false, |changed, (key, value)| {
+        let previous = object.insert((*key).to_owned(), value.clone());
+        changed || previous.as_ref() != Some(value)
+    });
+    if !changed {
         return Ok(());
     }
-    object.insert(PORT_KEY.to_owned(), port.into());
     write_object(path, object)
 }
 
-fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(ConfigError::Read(error)),
+/// Marca `key` como `true`. Devolve `false` se já estava marcada.
+pub fn mark_once(path: &Path, key: &str) -> Result<bool, ConfigError> {
+    let marked = match read_text(path)? {
+        Some(text) => parse_object(&text)?.get(key) == Some(&Value::Bool(true)),
+        None => false,
+    };
+    if !marked {
+        save_patch(path, &[(key, true.into())])?;
     }
+    Ok(!marked)
+}
+
+/// Lê o arquivo com limite de tamanho: um config.json maior que isso não é do app.
+fn read_text(path: &Path) -> Result<Option<String>, ConfigError> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(ConfigError::Read(error)),
+    };
+    let mut text = String::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(ConfigError::Read)?;
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Err(ConfigError::TooLarge);
+    }
+    Ok(Some(text))
 }
 
 fn write_object(path: &Path, object: Map<String, Value>) -> Result<(), ConfigError> {
     let mut text = serde_json::to_string_pretty(&Value::Object(object))
         .map_err(|error| ConfigError::Write(error.into()))?;
     text.push('\n');
-    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        fs::create_dir_all(dir).map_err(ConfigError::Write)?;
+    fs_atomic::write(path, text.as_bytes()).map_err(|error| {
+        if let Some(temp) = &error.leftover_temp {
+            log_error!(
+                "config",
+                "Sobrou o temporário {}; pode apagá-lo.",
+                temp.display()
+            );
+        }
+        ConfigError::Write(error.source)
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Preferências do mascote
+
+/// Preferências enviadas ao frontend (`get_settings` e `settings-changed`). A `posicao` fica só
+/// no Rust: o frontend não posiciona a janela.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub personagem: String,
+    pub escala: u8,
+    /// `None`: posição livre (a janela fica em `posicao`).
+    pub canto: Option<Corner>,
+    /// Canto superior esquerdo da janela, em pixels físicos.
+    #[serde(skip)]
+    pub posicao: Option<Point>,
+    pub minutos_para_dormir: u8,
+    pub balao: bool,
+    pub nao_perturbe: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            personagem: DEFAULT_CHARACTER.to_owned(),
+            escala: 3,
+            canto: Some(crate::window_pos::DEFAULT_CORNER),
+            posicao: None,
+            minutos_para_dormir: 5,
+            balao: true,
+            nao_perturbe: false,
+        }
     }
-    fs::write(path, text).map_err(ConfigError::Write)
+}
+
+/// Uma mudança feita pelo usuário (menu ou arrasto): vale na memória e vai para o arquivo.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    Character(String),
+    Scale(u8),
+    /// Pelo menu: troca só o canto (a posição salva continua escolhendo o monitor).
+    Corner(Corner),
+    SleepMinutes(u8),
+    Bubble(bool),
+    DoNotDisturb(bool),
+    /// Ao soltar a janela: canto em que grudou (ou `None`) e a posição final.
+    Dropped {
+        corner: Option<Corner>,
+        position: Point,
+    },
+}
+
+impl Change {
+    pub fn apply(&self, settings: &mut Settings) {
+        match self {
+            Change::Character(name) => settings.personagem.clone_from(name),
+            Change::Scale(scale) => settings.escala = *scale,
+            Change::Corner(corner) => settings.canto = Some(*corner),
+            Change::SleepMinutes(minutes) => settings.minutos_para_dormir = *minutes,
+            Change::Bubble(on) => settings.balao = *on,
+            Change::DoNotDisturb(on) => settings.nao_perturbe = *on,
+            Change::Dropped { corner, position } => {
+                settings.canto = *corner;
+                settings.posicao = Some(*position);
+            }
+        }
+    }
+
+    /// Chaves do config.json que esta mudança grava.
+    pub fn patch(&self) -> Vec<(&'static str, Value)> {
+        match self {
+            Change::Character(name) => vec![(CHARACTER_KEY, json!(name))],
+            Change::Scale(scale) => vec![(SCALE_KEY, json!(scale))],
+            Change::Corner(corner) => vec![(CORNER_KEY, json!(corner.key()))],
+            Change::SleepMinutes(minutes) => vec![(SLEEP_KEY, json!(minutes))],
+            Change::Bubble(on) => vec![(BUBBLE_KEY, json!(on))],
+            Change::DoNotDisturb(on) => vec![(DND_KEY, json!(on))],
+            Change::Dropped { corner, position } => vec![
+                (CORNER_KEY, json!(corner.map(Corner::key))),
+                (POSITION_KEY, json!({ "x": position.x, "y": position.y })),
+            ],
+        }
+    }
+}
+
+/// Tamanho aceito (2, 3 ou 4).
+pub fn valid_scale(value: u64) -> Option<u8> {
+    u8::try_from(value)
+        .ok()
+        .filter(|scale| SCALES.contains(scale))
+}
+
+/// Minutos até dormir aceitos (1 a 30).
+pub fn valid_sleep_minutes(value: u64) -> Option<u8> {
+    u8::try_from(value)
+        .ok()
+        .filter(|minutes| SLEEP_MINUTES.contains(minutes))
+}
+
+/// Preferências do config.json. Arquivo ausente ou inválido: todas no padrão; chave ausente:
+/// padrão daquela chave; valor inválido: padrão daquela chave, com log. Nunca grava.
+pub fn load_settings(path: &Path) -> Settings {
+    let object = match read_text(path) {
+        Ok(Some(text)) => parse_object(&text),
+        Ok(None) => {
+            log_info!(
+                "config",
+                "{} não existe; usando as preferências padrão.",
+                path.display()
+            );
+            return Settings::default();
+        }
+        Err(error) => Err(error),
+    };
+    match object {
+        Ok(object) => settings_from(&object),
+        Err(error) => {
+            log_error!(
+                "config",
+                "{}: {error}. Usando as preferências padrão.",
+                path.display()
+            );
+            Settings::default()
+        }
+    }
+}
+
+fn settings_from(object: &Map<String, Value>) -> Settings {
+    let default = Settings::default();
+    Settings {
+        personagem: field(object, CHARACTER_KEY, default.personagem, parse_character),
+        escala: field(object, SCALE_KEY, default.escala, |v| {
+            v.as_u64().and_then(valid_scale)
+        }),
+        canto: field(object, CORNER_KEY, default.canto, parse_corner),
+        posicao: field(object, POSITION_KEY, default.posicao, parse_position),
+        minutos_para_dormir: field(object, SLEEP_KEY, default.minutos_para_dormir, |v| {
+            v.as_u64().and_then(valid_sleep_minutes)
+        }),
+        balao: field(object, BUBBLE_KEY, default.balao, Value::as_bool),
+        nao_perturbe: field(object, DND_KEY, default.nao_perturbe, Value::as_bool),
+    }
+}
+
+/// O valor da chave, lido por `parse`. Ausente: o padrão, sem log; inválido: o padrão, com log.
+fn field<T>(
+    object: &Map<String, Value>,
+    key: &str,
+    default: T,
+    parse: impl Fn(&Value) -> Option<T>,
+) -> T {
+    let Some(value) = object.get(key) else {
+        return default;
+    };
+    parse(value).unwrap_or_else(|| {
+        log_error!(
+            "config",
+            "Valor inválido em \"{key}\"; usando o padrão. Escolha de novo pela bandeja."
+        );
+        default
+    })
+}
+
+fn parse_character(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|name| skins::is_valid_name(name))
+        .map(str::to_owned)
+}
+
+/// `null` é válido (posição livre); texto precisa ser um dos quatro cantos.
+fn parse_corner(value: &Value) -> Option<Option<Corner>> {
+    match value {
+        Value::Null => Some(None),
+        Value::String(key) => Corner::from_key(key).map(Some),
+        _ => None,
+    }
+}
+
+/// `null` ou `{ "x": int, "y": int }` (inteiros de 32 bits).
+fn parse_position(value: &Value) -> Option<Option<Point>> {
+    if value.is_null() {
+        return Some(None);
+    }
+    let coordinate = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_i64)
+            .and_then(|n| i32::try_from(n).ok())
+    };
+    Some(Some(Point {
+        x: coordinate("x")?,
+        y: coordinate("y")?,
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use tempfile::TempDir;
 
     fn config_in(dir: &TempDir, contents: &str) -> PathBuf {
@@ -350,5 +625,237 @@ mod tests {
         save_port(&path, 50000).unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+
+    // ---- preferências ----
+
+    fn saved_json(path: &Path) -> Value {
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn load_settings_le_valores_validos() {
+        let dir = TempDir::new().unwrap();
+        let path = config_in(
+            &dir,
+            r#"{"porta":47900,"personagem":"pikachu","escala":4,"canto":"superior-esquerdo",
+                "posicao":{"x":-1500,"y":200},"minutosParaDormir":30,"balao":false,"naoPerturbe":true}"#,
+        );
+
+        let settings = load_settings(&path);
+
+        assert_eq!(
+            settings,
+            Settings {
+                personagem: "pikachu".into(),
+                escala: 4,
+                canto: Some(Corner::TopLeft),
+                posicao: Some(Point { x: -1500, y: 200 }),
+                minutos_para_dormir: 30,
+                balao: false,
+                nao_perturbe: true,
+            }
+        );
+    }
+
+    #[test]
+    fn load_settings_usa_o_padrao_quando_ausente_ou_ilegivel() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(
+            load_settings(&dir.path().join("nao-existe.json")),
+            Settings::default()
+        );
+        for contents in ["{", "[1]", "", "{}"] {
+            assert_eq!(
+                load_settings(&config_in(&dir, contents)),
+                Settings::default(),
+                "{contents}"
+            );
+        }
+        assert_eq!(load_settings(dir.path()), Settings::default());
+    }
+
+    #[test]
+    fn load_settings_troca_so_a_chave_invalida_pelo_padrao() {
+        let dir = TempDir::new().unwrap();
+        let path = config_in(
+            &dir,
+            r#"{"personagem":"../fora","escala":5,"canto":"meio","posicao":{"x":1.5,"y":2},
+                "minutosParaDormir":0,"balao":"sim","naoPerturbe":true}"#,
+        );
+
+        let settings = load_settings(&path);
+
+        let expected = Settings {
+            nao_perturbe: true,
+            ..Settings::default()
+        };
+        assert_eq!(settings, expected);
+        for (contents, field_ok) in [
+            (r#"{"escala":2}"#, true),
+            (r#"{"escala":"3"}"#, false),
+            (r#"{"minutosParaDormir":31}"#, false),
+            (r#"{"minutosParaDormir":1}"#, true),
+            (r#"{"personagem":"_comum"}"#, false),
+            (r#"{"personagem":"Claude"}"#, false),
+            (r#"{"posicao":{"x":5000000000,"y":0}}"#, false),
+        ] {
+            let loaded = load_settings(&config_in(&dir, contents));
+            assert_eq!(loaded != Settings::default(), field_ok, "{contents}");
+        }
+    }
+
+    #[test]
+    fn canto_null_e_posicao_null_sao_validos() {
+        let dir = TempDir::new().unwrap();
+        let path = config_in(&dir, r#"{"canto":null,"posicao":null}"#);
+        let settings = load_settings(&path);
+        assert_eq!(settings.canto, None);
+        assert_eq!(settings.posicao, None);
+    }
+
+    #[test]
+    fn settings_vao_ao_frontend_em_camel_case_sem_a_posicao() {
+        let settings = Settings {
+            posicao: Some(Point { x: 1, y: 2 }),
+            ..Settings::default()
+        };
+        assert_eq!(
+            serde_json::to_value(&settings).unwrap(),
+            serde_json::json!({
+                "personagem": "claude", "escala": 3, "canto": "inferior-direito",
+                "minutosParaDormir": 5, "balao": true, "naoPerturbe": false
+            })
+        );
+    }
+
+    #[test]
+    fn save_patch_mescla_e_preserva_porta_e_chaves_desconhecidas() {
+        let dir = TempDir::new().unwrap();
+        let path = config_in(&dir, r#"{"porta":47900,"tema":"escuro","escala":3}"#);
+
+        save_patch(&path, &Change::Scale(4).patch()).unwrap();
+        save_patch(
+            &path,
+            &Change::Dropped {
+                corner: None,
+                position: Point { x: 10, y: -20 },
+            }
+            .patch(),
+        )
+        .unwrap();
+
+        let saved = saved_json(&path);
+        let keys: Vec<&str> = saved
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["porta", "tema", "escala", "canto", "posicao"]);
+        assert_eq!(saved["porta"], 47900);
+        assert_eq!(saved["escala"], 4);
+        assert!(saved["canto"].is_null());
+        assert_eq!(saved["posicao"], serde_json::json!({ "x": 10, "y": -20 }));
+        let loaded = load_settings(&path);
+        assert_eq!(loaded.escala, 4);
+        assert_eq!(loaded.canto, None);
+        assert_eq!(loaded.posicao, Some(Point { x: 10, y: -20 }));
+    }
+
+    #[test]
+    fn mark_once_so_vale_na_primeira_vez_e_preserva_o_resto() {
+        let dir = TempDir::new().unwrap();
+        let path = config_in(&dir, r#"{"porta":47900}"#);
+        assert!(mark_once(&path, "marca").unwrap());
+        assert!(!mark_once(&path, "marca").unwrap());
+        assert_eq!(
+            saved_json(&path),
+            serde_json::json!({ "porta": 47900, "marca": true })
+        );
+        assert!(mark_once(&dir.path().join("novo.json"), "marca").unwrap());
+
+        let path = config_in(&dir, "{ \"porta\": ");
+        assert!(mark_once(&path, "marca").is_err());
+    }
+
+    #[test]
+    fn save_patch_cria_o_arquivo_e_nao_reescreve_sem_mudanca() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("ClaudePet").join(FILE_NAME);
+
+        save_patch(&path, &Change::Corner(Corner::TopRight).patch()).unwrap();
+        assert_eq!(saved_json(&path)["canto"], "superior-direito");
+
+        let original = r#"{"balao":false,   "x":1}"#;
+        let path = config_in(&dir, original);
+        save_patch(&path, &Change::Bubble(false).patch()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn save_patch_nao_sobrescreve_json_invalido() {
+        let dir = TempDir::new().unwrap();
+        let path = config_in(&dir, "{ \"porta\": ");
+
+        let error = save_patch(&path, &Change::DoNotDisturb(true).patch()).unwrap_err();
+
+        assert!(error.to_string().contains("apague"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ \"porta\": ");
+    }
+
+    #[test]
+    fn change_apply_altera_so_o_que_foi_escolhido() {
+        let mut settings = Settings {
+            posicao: Some(Point { x: 5, y: 5 }),
+            ..Settings::default()
+        };
+        Change::Corner(Corner::TopLeft).apply(&mut settings);
+        assert_eq!(settings.canto, Some(Corner::TopLeft));
+        assert_eq!(settings.posicao, Some(Point { x: 5, y: 5 }));
+        Change::Character("pikachu".into()).apply(&mut settings);
+        Change::SleepMinutes(10).apply(&mut settings);
+        Change::Dropped {
+            corner: None,
+            position: Point { x: 1, y: 2 },
+        }
+        .apply(&mut settings);
+        assert_eq!(settings.personagem, "pikachu");
+        assert_eq!(settings.minutos_para_dormir, 10);
+        assert_eq!(settings.canto, None);
+        assert_eq!(settings.posicao, Some(Point { x: 1, y: 2 }));
+    }
+
+    #[test]
+    fn faixas_de_escala_e_sono() {
+        assert_eq!(valid_scale(2), Some(2));
+        assert_eq!(valid_scale(4), Some(4));
+        assert_eq!(valid_scale(1), None);
+        assert_eq!(valid_scale(5), None);
+        assert_eq!(valid_scale(258), None);
+        assert_eq!(valid_sleep_minutes(1), Some(1));
+        assert_eq!(valid_sleep_minutes(30), Some(30));
+        assert_eq!(valid_sleep_minutes(0), None);
+        assert_eq!(valid_sleep_minutes(31), None);
+    }
+
+    #[test]
+    fn config_acima_de_64_kib_e_recusado_sem_ser_reescrito() {
+        let dir = TempDir::new().unwrap();
+        let padding = " ".repeat(64 * 1024);
+        let big = format!(r#"{{"porta":47900,"escala":2}}{padding}"#);
+        let path = config_in(&dir, &big);
+
+        assert_eq!(load_settings(&path), Settings::default());
+        assert_eq!(load_port(&path), DEFAULT_PORT);
+        let error = save_patch(&path, &Change::Scale(4).patch()).unwrap_err();
+        assert!(matches!(error, ConfigError::TooLarge), "{error:?}");
+        assert!(error.to_string().contains("Apague"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), big);
+
+        // Exatamente no limite ainda vale.
+        let json = r#"{"escala":2}"#;
+        let exact = format!("{json}{}", " ".repeat(64 * 1024 - json.len()));
+        assert_eq!(load_settings(&config_in(&dir, &exact)).escala, 2);
     }
 }
