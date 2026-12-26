@@ -3,11 +3,15 @@ import {
   BubbleThrottle,
   bubbleFor,
   bubbleForClick,
+  bubbleForHover,
   canSpeak,
   DEFAULT_PREFS,
   displayAnim,
+  enjoysPetting,
   introFor,
+  isUrgent,
   OFFLINE_BUBBLE_MS,
+  type Surroundings,
   WORK_BUBBLE_GAP_MS,
   WORK_BUBBLE_MS,
 } from "./presentation";
@@ -134,6 +138,27 @@ describe("introFor", () => {
   });
 });
 
+describe("bubbleForHover", () => {
+  const speech = { message: "Pensando, há 5 s", title: "loja", note: "Conversa: 85 mil tokens" };
+
+  it("fica enquanto o cursor estiver em cima, sem ser anunciado", () => {
+    expect(bubbleForHover(speech, ON)).toMatchObject({ ...speech, sticky: true, announce: false, throttled: false });
+  });
+
+  it("vale com o balão desligado, e não no não perturbe", () => {
+    expect(bubbleForHover(speech, NO_BUBBLE).message).toBe(speech.message);
+    expect(bubbleForHover(speech, DND).message).toBeNull();
+  });
+});
+
+describe("estados que não se distraem", () => {
+  it("avisos são urgentes; dormindo ele também não quer carinho", () => {
+    const states = ["lampada", "erro", "trabalhando", "pensando", "comemorando", "ocioso", "dormindo", "desconectado"] as const;
+    expect(states.filter(isUrgent)).toEqual(["lampada", "erro", "desconectado"]);
+    expect(states.filter(enjoysPetting)).toEqual(["trabalhando", "pensando", "comemorando", "ocioso"]);
+  });
+});
+
 describe("canSpeak", () => {
   it("só com o balão ligado e fora do não perturbe", () => {
     expect(canSpeak(ON)).toBe(true);
@@ -144,25 +169,41 @@ describe("canSpeak", () => {
 
 describe("displayAnim", () => {
   const idle = out({ state: "ocioso", anim: "ocioso", message: null });
+  const asleep = out({ state: "dormindo", anim: "dormindo", message: null });
+  const around = (extra: Partial<Surroundings> = {}): Surroundings => ({ gaze: null, dragging: false, scene: null, night: false, ...extra });
 
   it("olhar só vale em ocioso", () => {
-    expect(displayAnim(idle, "olhar_direita", false)).toBe("olhar_direita");
-    expect(displayAnim(out(), "olhar_direita", false)).toBe("martelando");
-    expect(displayAnim(out({ state: "dormindo", anim: "dormindo" }), "olhar_esquerda", false)).toBe("dormindo");
+    expect(displayAnim(idle, around({ gaze: "olhar_direita" }))).toBe("olhar_direita");
+    expect(displayAnim(out(), around({ gaze: "olhar_direita" }))).toBe("martelando");
+    expect(displayAnim(out({ state: "dormindo", anim: "dormindo" }), around({ gaze: "olhar_esquerda" }))).toBe("dormindo");
   });
 
   it("ocioso sem olhar continua ocioso", () => {
-    expect(displayAnim(idle, null, false)).toBe("ocioso");
+    expect(displayAnim(idle, around())).toBe("ocioso");
   });
 
   it("desconectado não reage ao cursor nem ao arrasto", () => {
     const offline = out({ state: "desconectado", anim: "desconectado" });
-    expect(displayAnim(offline, "olhar_direita", false)).toBe("desconectado");
-    expect(displayAnim(offline, null, true)).toBe("desconectado");
+    expect(displayAnim(offline, around({ gaze: "olhar_direita" }))).toBe("desconectado");
+    expect(displayAnim(offline, around({ dragging: true }))).toBe("desconectado");
   });
 
   it("arrastar vence o resto", () => {
-    expect(displayAnim(idle, "olhar_esquerda", true)).toBe("pendurado");
-    expect(displayAnim(out({ state: "lampada", anim: "alerta" }), null, true)).toBe("pendurado");
+    expect(displayAnim(idle, around({ gaze: "olhar_esquerda", dragging: true }))).toBe("pendurado");
+    expect(displayAnim(out({ state: "lampada", anim: "alerta" }), around({ dragging: true }))).toBe("pendurado");
+  });
+
+  it("a cena vence o olhar, e só parado", () => {
+    expect(displayAnim(idle, around({ scene: "cafe", gaze: "olhar_direita" }))).toBe("cafe");
+    expect(displayAnim(idle, around({ scene: "lendo", dragging: true }))).toBe("pendurado");
+    expect(displayAnim(out(), around({ scene: "lendo" }))).toBe("martelando");
+    expect(displayAnim(out({ state: "ocioso", anim: "organizando" }), around({ scene: "lendo" }))).toBe("organizando");
+  });
+
+  it("a touca é só para dormir à noite", () => {
+    expect(displayAnim(asleep, around({ night: true }))).toBe("dormindo_noite");
+    expect(displayAnim(asleep, around())).toBe("dormindo");
+    expect(displayAnim(idle, around({ night: true }))).toBe("ocioso");
+    expect(displayAnim(asleep, around({ night: true, dragging: true }))).toBe("pendurado");
   });
 });

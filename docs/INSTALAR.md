@@ -38,12 +38,17 @@ Se não conseguir ligar ao Claude Code, o instalador avisa e termina mesmo assim
 
 - **Um clique** no mascote: ele dá um pulinho e repete a última mensagem. Com a lâmpada acesa (o Claude esperando você), o clique apaga a lâmpada e traz para a frente a janela do Claude que está esperando. Ela só volta a acender com um pedido novo.
 - **O nome em cima da frase**: é o projeto (a pasta) da conversa que está chamando. "E mais 1 conversa esperando" quer dizer que há outra: cada clique traz a janela de uma.
-- **Bandeirinha quadriculada**: uma tarefa de 5 minutos ou mais acabou, e o balão diz quanto levou. Ela fica ali até você clicar (o clique traz a janela) ou fazer um pedido novo naquela conversa.
+- **Bandeirinha quadriculada**: uma tarefa de 5 minutos ou mais acabou, e o balão diz quanto levou e quantos tokens gastou. Ela fica ali até você clicar (o clique traz a janela) ou fazer um pedido novo naquela conversa.
 - **Dois cliques** com ele dormindo: ele acorda.
 - **Cinza, com uma tomada solta**: ele está desligado do Claude Code. Um clique mostra o que fazer.
 - **Pets pequenos ao lado dele**: são os ajudantes que o Claude chamou, um para cada agente. Eles trabalham ali e vão embora quando terminam. Um "+2" quer dizer que há mais dois que não couberam.
+- **Parar o mouse em cima dele**: o balão conta o que ele está fazendo, há quanto tempo e o tamanho da conversa. Some quando o mouse sai.
+- **Carinho**: passe o mouse de um lado para o outro em cima dele, sem apertar o botão. Ele fecha os olhos e solta um coração.
+- **Café, livro e touca**: às vezes, quando está parado, ele toma um café (de manhã) ou lê um livro. À noite, dorme de touca.
 - **Arrastar**: segure o mascote e solte onde quiser. Perto de um canto da tela, ele gruda.
 - **Botão direito** no mascote (ou no ícone dele, perto do relógio): abre o menu.
+
+Para contar os tokens, o ClaudePet lê os números de uso no arquivo em que o próprio Claude Code grava a conversa, no seu computador. O texto da conversa não é guardado, mostrado nem enviado a lugar nenhum. A conta da tarefa é só do que foi novo: ela não inclui o que o Claude releu da conversa.
 
 Itens do menu:
 

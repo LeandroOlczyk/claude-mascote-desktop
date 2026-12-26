@@ -35,10 +35,14 @@
     "erro": "error",
     "susto": "startle",
     "dormindo": "sleep",
+    "dormindo_noite": "sleep",
     "espreguicar": "stretch",
+    "cafe": "coffee",
+    "lendo": "read",
     "tchau": "bye",
     "pendurado": "dangle",
     "pulo": "jump",
+    "carinho": "pet",
     "desconectado": "offline"
   }
 }

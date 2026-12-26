@@ -114,6 +114,54 @@
       ]
     }
   ],
+  "dormindo_noite": [
+    {
+      "tag": "touca",
+      "ponto": "cabeca",
+      "deslocamento": [
+        -7,
+        14
+      ]
+    },
+    {
+      "tag": "zzz",
+      "ponto": "cabeca",
+      "deslocamento": [
+        12,
+        10
+      ]
+    }
+  ],
+  "carinho": [
+    {
+      "tag": "coracao",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -2
+      ]
+    }
+  ],
+  "cafe": [
+    {
+      "tag": "caneca",
+      "ponto": "mao",
+      "deslocamento": [
+        0,
+        6
+      ]
+    }
+  ],
+  "lendo": [
+    {
+      "tag": "livro",
+      "ponto": "mao",
+      "deslocamento": [
+        -14,
+        13
+      ]
+    }
+  ],
   "feliz": [
     {
       "tag": "confete",

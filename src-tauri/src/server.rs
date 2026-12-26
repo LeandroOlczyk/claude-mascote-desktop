@@ -15,7 +15,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::usage::Transcripts;
 
 /// Linha de requisição + cabeçalhos.
 const MAX_HEAD_BYTES: usize = 8 * 1024;
@@ -43,7 +45,7 @@ const MAX_NOTIFICATION_TYPE: usize = 40;
 const MAX_TRIGGER: usize = 40;
 const MAX_DETAIL: usize = 120;
 const MAX_PROJECT: usize = 120;
-/// Caminhos do hook (`cwd`, `transcript_path`): só servem para achar o nome do projeto.
+/// Caminhos do hook (`cwd`, `transcript_path`).
 const MAX_PATH: usize = 4096;
 
 /// Como ficou a subida do servidor.
@@ -69,6 +71,9 @@ pub struct PetEvent {
     /// Nome da pasta em que a conversa começou, para o balão e para achar a janela que espera.
     pub project: Option<String>,
     pub received_at: u64,
+    /// O arquivo da conversa, só na conversa principal. Fica no Rust: não vai para o frontend.
+    #[serde(skip)]
+    pub transcript: Option<String>,
 }
 
 /// Motivo de rejeição de uma requisição.
@@ -322,9 +327,11 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
         "SessionStart" => project.clone(),
         _ => payload.detail(&event),
     };
+    let agent_id = payload.agent_id.0;
     Ok(PetEvent {
+        transcript: payload.transcript_path.0.filter(|_| agent_id.is_none()),
         session_id: payload.session_id.0.unwrap_or_default(),
-        agent_id: payload.agent_id.0,
+        agent_id,
         tool_name: payload.tool_name.0,
         notification_type: payload.notification_type.0,
         trigger: payload.trigger.0,
@@ -594,7 +601,7 @@ pub fn start(app: AppHandle, port: u16) -> ServerStatus {
     };
     let spawned = thread::Builder::new()
         .name("claudepet-server".into())
-        .spawn(move || serve(&listener, port, |event| emit_event(&app, &event)));
+        .spawn(move || serve(&listener, port, |event| deliver(&app, &event)));
     match spawned {
         Ok(_) => {
             log_info!("server", "escutando em 127.0.0.1:{port}");
@@ -607,7 +614,11 @@ pub fn start(app: AppHandle, port: u16) -> ServerStatus {
     }
 }
 
-fn emit_event(app: &AppHandle, event: &PetEvent) {
+/// Guarda onde a conversa é gravada (para contar os tokens) e passa o evento ao frontend.
+fn deliver(app: &AppHandle, event: &PetEvent) {
+    if let Some(path) = &event.transcript {
+        app.state::<Transcripts>().remember(&event.session_id, path);
+    }
     if let Err(err) = app.emit("claude-event", event) {
         log_error!("server", "falha ao emitir claude-event: {err}");
     }
@@ -1068,6 +1079,25 @@ mod tests {
         assert_eq!(
             e.project.as_ref().map(|p| p.chars().count()),
             Some(MAX_PROJECT)
+        );
+    }
+
+    #[test]
+    fn o_arquivo_da_conversa_fica_no_rust_e_so_vem_da_conversa_principal() {
+        let body =
+            r#"{"hook_event_name":"Stop","session_id":"s1","transcript_path":"C:\\x\\s1.jsonl"}"#;
+        let event = parse_hook_event(body.as_bytes(), 0).unwrap();
+        assert_eq!(event.transcript.as_deref(), Some(r"C:\x\s1.jsonl"));
+        let sent = serde_json::to_string(&event).unwrap();
+        assert!(
+            !sent.contains("jsonl") && !sent.contains("transcript"),
+            "{sent}"
+        );
+
+        let helper = body.replace("\"session_id\"", "\"agent_id\":\"a1\",\"session_id\"");
+        assert_eq!(
+            parse_hook_event(helper.as_bytes(), 0).unwrap().transcript,
+            None
         );
     }
 

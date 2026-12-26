@@ -148,6 +148,15 @@ describe("notebook abrindo e fechando", () => {
     expect(objects()).toEqual(["lampada_acendendo"]);
   });
 
+  it("a touca entra e sai sem recomeçar o sono", () => {
+    sprite.play("dormindo");
+    pass(1_000);
+    const second = drawn.find(({ source }) => source.name === "corpo")?.at;
+    sprite.setLoop("dormindo_noite");
+    expect(objects()).toEqual(["touca", "zzz"]);
+    expect(drawn.find(({ source }) => source.name === "corpo")?.at).toBe(second);
+  });
+
   it("no arrasto e com movimento reduzido a troca é direta", () => {
     sprite.play("trabalhando");
     pass(1_000);

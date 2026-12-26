@@ -30,10 +30,14 @@ const TAGS_ESPERADAS = {
   erro: 'error',
   susto: 'startle',
   dormindo: 'sleep',
+  dormindo_noite: 'sleep', // o mesmo corpo, com a touca
   espreguicar: 'stretch',
+  cafe: 'coffee',
+  lendo: 'read',
   tchau: 'bye',
   pendurado: 'dangle',
   pulo: 'jump',
+  carinho: 'pet',
   desconectado: 'offline',
 };
 
@@ -80,7 +84,7 @@ describe('skins/claude', () => {
   const png = tamanhoDoPng('claude', 'sheet.png');
   const [largura, altura] = skin.quadro;
 
-  test('cada animação lógica aponta para a própria tag', () => {
+  test('cada animação lógica aponta para a tag dela', () => {
     assert.deepEqual(skin.tags, TAGS_ESPERADAS);
   });
 
@@ -178,8 +182,8 @@ describe('skins/_comum', () => {
     });
   }
 
-  test('os 14 objetos existem e são usados, e o resto são os ajudantes e a bandeirinha (nada sobrando em _comum)', () => {
-    const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao', 'tomada'];
+  test('os 18 objetos existem e são usados, e o resto são os ajudantes e a bandeirinha (nada sobrando em _comum)', () => {
+    const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao', 'tomada', 'coracao', 'caneca', 'livro', 'touca'];
     const nomes = sheet.meta.frameTags.map((t) => t.name);
     assert.deepEqual([...nomes].sort(), [...esperados, ...Object.keys(TAGS_AJUDANTES), ...Object.keys(TAGS_BANDEIRA)].sort());
     const usados = new Set(Object.values(objetos).flatMap((lista) => lista.flatMap((o) => [o.tag, o.abertura ?? o.tag])));

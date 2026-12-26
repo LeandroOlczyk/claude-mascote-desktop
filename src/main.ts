@@ -51,9 +51,10 @@ async function start(): Promise<void> {
     machine,
     sprite,
     bubble,
-    { focusWaitingWindow: backend.focusWaitingWindow },
+    backend,
     browserScheduler,
     () => performance.now(),
+    () => new Date(),
   );
   const settings = new SettingsApplier(
     {

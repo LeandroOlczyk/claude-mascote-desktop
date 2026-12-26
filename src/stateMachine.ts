@@ -2,18 +2,26 @@
 
 import { type Helper, HelperRoster } from "./helpers";
 import {
+  asleepFor,
   failureMessage,
+  finishedAgo,
   HELPERS_MESSAGE,
   helloMessage,
   notificationMessage,
   othersWaitingMessage,
   permissionMessage,
   readySpeech,
+  restingFor,
   type Speech,
   STUMBLE_MESSAGE,
+  THINKING,
   toolMessage,
+  WAITING_FOR_YOU,
+  withHelpers,
+  WORKING,
+  workingFor,
 } from "./messages";
-import { ReadyTasks } from "./readyTasks";
+import { type ReadyTask, ReadyTasks } from "./readyTasks";
 
 export interface ClaudeEvent {
   sessionId: string;
@@ -63,10 +71,14 @@ export const ANIM_CATALOG = [
   "erro",
   "susto",
   "dormindo",
+  "dormindo_noite",
   "espreguicar",
+  "cafe",
+  "lendo",
   "tchau",
   "pendurado",
   "pulo",
+  "carinho",
   "desconectado",
 ] as const;
 
@@ -81,6 +93,12 @@ export interface Output extends Speech {
   anim: AnimName;
   /** Animação tocada uma vez antes de `anim`. */
   intro: AnimName | null;
+}
+
+/** O que o mascote conta a quem para o cursor em cima dele. */
+export interface Detail extends Speech {
+  /** A conversa de que ele fala, para dizer o tamanho dela; null: nenhuma. */
+  session: string | null;
 }
 
 export interface PetOptions {
@@ -172,6 +190,8 @@ interface Session {
   turnStartedAt: number | null;
   /** Quanto o Claude já trabalhou, em turnos que acabaram, desde o último pedido (ele pode continuar sozinho). */
   workedMs: number;
+  /** Quando a tarefa (o primeiro desses turnos) começou; null: nenhuma. */
+  taskStartedAt: number | null;
   /** O fim da tarefa já teve a bandeirinha: o lembrete de que ele espera a resposta seria um segundo aviso. */
   endAnnounced: boolean;
   /** Ferramentas que falharam em seguida, sem nenhuma dar certo no meio. */
@@ -183,7 +203,8 @@ interface Session {
 }
 
 /** A conta do tempo de uma tarefa. */
-type Turn = Pick<Session, "turnStartedAt" | "workedMs">;
+type Turn = Pick<Session, "turnStartedAt" | "workedMs" | "taskStartedAt">;
+const NO_TURN: Turn = { turnStartedAt: null, workedMs: 0, taskStartedAt: null };
 
 type View = Omit<Output, "intro">;
 type SessionView = View & { state: SessionState };
@@ -295,6 +316,17 @@ function turnStart({ state, startsTurn, keepsTurn }: SetEffect, prev: Turn | und
   if (keepsTurn) return prev?.turnStartedAt ?? null;
   if (TURN_ENDED.has(state)) return null;
   return prev?.turnStartedAt ?? (state === "lampada" ? null : t);
+}
+
+/** A conta do tempo depois do efeito. A tarefa vai de um pedido do usuário ao outro, com os turnos que o Claude abrir sozinho. */
+function nextTurn(effect: SetEffect, prev: Turn | undefined, t: number): Turn {
+  const turnStartedAt = turnStart(effect, prev, t);
+  const restarts = effect.startsTurn === true || (effect.workedMs === undefined && TURN_ENDED.has(effect.state));
+  return {
+    turnStartedAt,
+    workedMs: effect.workedMs ?? (restarts ? 0 : (prev?.workedMs ?? 0)),
+    taskStartedAt: (restarts ? null : prev?.taskStartedAt) ?? turnStartedAt,
+  };
 }
 
 const isCompacting = (session: Session | undefined): boolean => session?.anim === "organizando";
@@ -528,15 +560,48 @@ export class PetMachine {
     if (task === null) return null;
     this.ready.drop(task.session);
     const session = this.sessions.get(task.session);
-    if (session !== undefined) session.workedMs = 0;
+    if (session !== undefined) Object.assign(session, { workedMs: 0, taskStartedAt: session.turnStartedAt });
     this.pausedTurns.delete(task.session);
     const intro = isAsleep(this.view().state) ? "espreguicar" : null;
     this.restBase = this.now();
     this.restMessage = null;
     this.shown = this.view();
-    const speech = readySpeech(task.project, task.tookMs, this.ready.size);
+    const speech = readySpeech(task.project, task.tookMs, task.tokens, this.ready.size);
     this.lastSpeech = { message: speech.message, title: speech.title };
     return { ...this.shown, ...speech, intro };
+  }
+
+  /** A tarefa que acabou de ficar pronta, para contar os tokens dela. Só na primeira chamada. */
+  takeFreshTask(): ReadyTask | null {
+    return this.ready.takeFresh();
+  }
+
+  /** Quanto a tarefa pronta gastou. null quando nada muda na exibição (o usuário já a viu, ou há algo mais urgente). */
+  setTaskTokens(task: ReadyTask, tokens: number): Output | null {
+    return this.ready.setTokens(task, tokens) ? this.tick() : null;
+  }
+
+  /** O que o mascote está fazendo e há quanto tempo, para quem quer saber. null durante um erro, que tem o próprio aviso. */
+  detail(): Detail | null {
+    const t = this.now();
+    const { state, message, title, note } = this.view();
+    if (state === "erro") return null;
+    if (state === "lampada" || state === "desconectado") return { message, title, note, session: null };
+    const top = this.top();
+    if (top !== null && (state === "trabalhando" || state === "pensando")) {
+      return this.detailOf(top, workingFor(this.activity(top), t - top.session.since));
+    }
+    const task = this.ready.newest();
+    if (task !== null) {
+      return { message: finishedAgo(t - task.endedAt), title: task.project ?? undefined, session: task.session };
+    }
+    if (top?.session.state === "lampada") return this.detailOf(top, workingFor(WAITING_FOR_YOU, t - top.session.since));
+    if (state === "dormindo") {
+      return { message: asleepFor(t - this.restBase - this.options.sleepAfterMs), session: null };
+    }
+    if (top === null) return { message: restingFor(t - this.restBase), session: null };
+    const ago = t - top.session.lastEventAt;
+    return this.detailOf(top, state === "comemorando" ? finishedAgo(ago) : restingFor(ago));
   }
 
   /**
@@ -590,6 +655,18 @@ export class PetMachine {
     return { ...this.view(), intro: null };
   }
 
+  private detailOf({ key, session }: Ranked, message: string): Detail {
+    return { message, title: session.project ?? undefined, session: conversationOf(key) };
+  }
+
+  /** O que o Claude faz agora, como o mascote diria. O tropeço é um aviso, não uma atividade. */
+  private activity({ key, view }: Ranked): string {
+    if (view.state === "pensando") return THINKING;
+    const helpers = this.roster.working(this.now(), conversationOf(key)).length;
+    if (view.anim === "ajudantes" && helpers > 0) return withHelpers(helpers);
+    return view.message === null || view.message === STUMBLE_MESSAGE ? WORKING : view.message;
+  }
+
   /** Evento da conversa principal. */
   private mainChange(ev: ClaudeEvent, session: string, t: number): Change | null {
     if (ev.event === "Notification") return this.notificationChange(ev, session, unownedKey(session), t);
@@ -621,7 +698,10 @@ export class PetMachine {
     const keepsTurn = this.roster.working(t, session).length > 0;
     const workedMs = (turn?.workedMs ?? 0) + (keepsTurn ? 0 : turnMs);
     const isReady = !keepsTurn && workedMs >= this.options.readyTurnMs;
-    if (isReady) this.ready.add({ session, project, tookMs: workedMs, endedAt: t });
+    if (isReady) {
+      const startedAt = turn?.taskStartedAt ?? t - workedMs;
+      this.ready.add({ session, project, tookMs: workedMs, startedAt, endedAt: t, tokens: null });
+    }
     const anim = isReady || turnMs >= this.options.longTurnMs ? "feliz" : "sorrir";
     return set("comemorando", anim, "Pronto!", { keepsTurn, workedMs, endAnnounced: isReady });
   }
@@ -717,7 +797,7 @@ export class PetMachine {
         return this.endSession(key, t);
       case "touch":
         this.sessions.set(key, {
-          ...(prev ?? { ...newSession(t), turnStartedAt: turn?.turnStartedAt ?? null, workedMs: turn?.workedMs ?? 0 }),
+          ...(prev ?? { ...newSession(t), ...turn }),
           project: project ?? prev?.project ?? null,
           lastEventAt: t,
           seq: ++this.seq,
@@ -737,8 +817,7 @@ export class PetMachine {
           lastEventAt: t,
           seq: ++this.seq,
           resumesAfterCompact: effect.resumesAfterCompact ?? false,
-          turnStartedAt: turnStart(effect, turn, t),
-          workedMs: effect.workedMs ?? (effect.startsTurn || TURN_ENDED.has(effect.state) ? 0 : (turn?.workedMs ?? 0)),
+          ...nextTurn(effect, turn, t),
           endAnnounced: effect.endAnnounced ?? false,
           failures: effect.failures ?? (TURN_ENDED.has(effect.state) ? 0 : (prev?.failures ?? 0)),
           acknowledged: false,
@@ -760,10 +839,10 @@ export class PetMachine {
   }
 
   /** Tira a sessão da tela. Se ela voltar no meio da tarefa, a conta do tempo continua. */
-  private forget(key: string, { turnStartedAt, workedMs }: Session): void {
+  private forget(key: string, { turnStartedAt, workedMs, taskStartedAt }: Session): void {
     this.sessions.delete(key);
     if (turnStartedAt === null && workedMs === 0) return;
-    this.pausedTurns.set(key, { turnStartedAt, workedMs });
+    this.pausedTurns.set(key, { turnStartedAt, workedMs, taskStartedAt });
     dropOldest(this.pausedTurns);
   }
 
@@ -809,7 +888,7 @@ export class PetMachine {
     if (shown.state !== "ocioso" && shown.state !== "comemorando") return shown;
     const task = this.ready.newest();
     if (task === null || t - task.endedAt >= READY_SPEECH_MS) return shown;
-    return { ...shown, ...readySpeech(task.project, task.tookMs, this.ready.size - 1) };
+    return { ...shown, ...readySpeech(task.project, task.tookMs, task.tokens, this.ready.size - 1) };
   }
 
   /** Quantas conversas esperam o usuário além da que está no balão; os pedidos de uma mesma conversa contam uma vez. */
@@ -866,8 +945,7 @@ function newSession(t: number): Session {
     lastEventAt: t,
     seq: 0,
     resumesAfterCompact: false,
-    turnStartedAt: null,
-    workedMs: 0,
+    ...NO_TURN,
     endAnnounced: false,
     failures: 0,
     acknowledged: false,

@@ -97,14 +97,60 @@ export function durationText(ms: number): string {
   return minutes === 0 ? `${hours} h` : `${hours} h ${String(minutes).padStart(2, "0")} min`;
 }
 
-/** O fim de uma tarefa longa. `others`: quantas outras também estão prontas. */
-export function readySpeech(project: string | null, tookMs: number, others: number): Speech {
+/** Há quanto tempo, sem arredondar para cima: "40 s", "12 min", "1 h 05 min". */
+function elapsedText(ms: number): string {
+  if (ms < MINUTE_MS) return `${Math.max(1, Math.floor(ms / 1_000))} s`;
+  return durationText(Math.floor(ms / MINUTE_MS) * MINUTE_MS);
+}
+
+/** "menos de mil tokens", "85 mil tokens", "1,2 milhão de tokens". */
+export function tokensText(tokens: number): string {
+  if (tokens < 1_000) return "menos de mil tokens";
+  const thousands = Math.round(tokens / 1_000);
+  if (thousands < 1_000) return thousands === 1 ? "mil tokens" : `${thousands} mil tokens`;
+  const millions = Math.round(tokens / 100_000) / 10;
+  return `${String(millions).replace(".", ",")} ${millions < 2 ? "milhão" : "milhões"} de tokens`;
+}
+
+/** O fim de uma tarefa longa. `tokens`: quanto gastou (null: não se sabe); `others`: quantas outras também estão prontas. */
+export function readySpeech(project: string | null, tookMs: number, tokens: number | null, others: number): Speech {
+  const notes = [
+    ...(tokens === null ? [] : [`Usou ${tokensText(tokens)}`]),
+    ...(others === 0 ? [] : [`E mais ${others} ${others === 1 ? "tarefa pronta" : "tarefas prontas"}`]),
+  ];
   return {
     message: `Terminei! Levou ${durationText(tookMs)}`,
     title: project ?? undefined,
-    note: others === 0 ? undefined : `E mais ${others} ${others === 1 ? "tarefa pronta" : "tarefas prontas"}`,
+    note: notes.length === 0 ? undefined : notes.join(". "),
   };
 }
+
+// Os detalhes de quem para o cursor em cima do mascote: o que ele faz e há quanto tempo.
+
+/** Com o projeto em cima e o tamanho da conversa embaixo, sobram duas linhas: o "há 12 min" tem de caber nelas. */
+export const ACTIVITY_MAX_CHARS = 32;
+const ACTIVITY_END_CHARS = 8;
+
+/** Corta no meio: o começo e o fim (".test.ts") de um nome de arquivo são o que mais ajuda a reconhecê-lo. */
+function shortened(activity: string): string {
+  const chars = [...activity];
+  if (chars.length <= ACTIVITY_MAX_CHARS) return activity;
+  const start = chars.slice(0, ACTIVITY_MAX_CHARS - ACTIVITY_END_CHARS - 1);
+  return `${start.join("")}…${chars.slice(-ACTIVITY_END_CHARS).join("")}`;
+}
+
+/** `activity`: a frase do balão de trabalho ("Editando carrinho.ts", "Organizando a memória..."). */
+export const workingFor = (activity: string, ms: number): string =>
+  `${shortened(activity.replace(/[.…]+$/, ""))}, há ${elapsedText(ms)}`;
+export const withHelpers = (count: number): string =>
+  `Trabalhando com ${count} ${count === 1 ? "ajudante" : "ajudantes"}`;
+export const THINKING = "Pensando";
+export const WORKING = "Trabalhando";
+export const WAITING_FOR_YOU = "Esperando você";
+export const finishedAgo = (ms: number): string => `Terminei há ${elapsedText(ms)}`;
+export const restingFor = (ms: number): string => `Parado há ${elapsedText(ms)}`;
+export const asleepFor = (ms: number): string => `Dormindo há ${elapsedText(ms)}`;
+export const conversationSize = (tokens: number): string => `Conversa: ${tokensText(tokens)}`;
 
 const PAYMENT_PROBLEM = "Há um problema com a sua conta ou com o pagamento do Claude";
 

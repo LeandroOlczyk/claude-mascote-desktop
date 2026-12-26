@@ -2,9 +2,10 @@
 // Puro: sem DOM nem Tauri.
 
 import type { BubbleOptions } from "./bubble";
+import type { IdleScene } from "./idleLife";
 import type { GazeAnim } from "./interaction";
 import type { Speech } from "./messages";
-import type { AnimName, Output } from "./stateMachine";
+import type { AnimName, Output, PetState } from "./stateMachine";
 
 export interface Prefs {
   balao: boolean;
@@ -63,6 +64,18 @@ export function bubbleForClick({ message, title, note }: Speech, prefs: Prefs): 
   return prefs.naoPerturbe ? SILENT : { message, title, note, sticky: false, announce: false, throttled: false };
 }
 
+/**
+ * Os detalhes de quem para o cursor em cima do mascote: ficam enquanto ele estiver lá.
+ * Como o clique, valem com o balão desligado, e não no "Não perturbe".
+ */
+export const bubbleForHover = (speech: Speech, prefs: Prefs): BubblePlan => ({ ...bubbleForClick(speech, prefs), sticky: true });
+
+/** Um aviso que toma o balão de qualquer coisa. */
+export const isUrgent = (state: PetState): boolean => state === "lampada" || state === "erro" || state === "desconectado";
+
+/** Com um aviso na tela ele não se distrai com carinho, e dormindo só o duplo clique o acorda. */
+export const enjoysPetting = (state: PetState): boolean => !isUrgent(state) && state !== "dormindo";
+
 /** Deixa passar um balão de trabalho por vez, com `gapMs` entre eles. O relógio é injetado. */
 export class BubbleThrottle {
   private last: number | null = null;
@@ -86,14 +99,24 @@ export function introFor(output: Pick<Output, "intro">, prefs: Prefs): AnimName 
   return prefs.naoPerturbe ? null : output.intro;
 }
 
-/** A animação em loop de fato: desconectado não reage; arrastar vence o resto; olhar para o cursor só vale em ocioso. */
+/** Parado, sem nada para mostrar: é quando ele olha para o cursor ou toma um café. */
+export const isResting = ({ state, anim }: Pick<Output, "state" | "anim">): boolean => state === "ocioso" && anim === "ocioso";
+
+/** O que, além do estado do Claude, muda a animação. */
+export interface Surroundings {
+  gaze: GazeAnim | null;
+  dragging: boolean;
+  scene: IdleScene | null;
+  night: boolean;
+}
+
+/** A animação em loop de fato: desconectado não reage; arrastar vence o resto; parado, a cena vence o olhar. */
 export function displayAnim(
   output: Pick<Output, "state" | "anim">,
-  gaze: GazeAnim | null,
-  dragging: boolean,
+  { gaze, dragging, scene, night }: Surroundings,
 ): AnimName {
   if (output.state === "desconectado") return output.anim;
   if (dragging) return "pendurado";
-  if (gaze !== null && output.state === "ocioso" && output.anim === "ocioso") return gaze;
-  return output.anim;
+  if (isResting(output)) return scene ?? gaze ?? output.anim;
+  return night && output.anim === "dormindo" ? "dormindo_noite" : output.anim;
 }

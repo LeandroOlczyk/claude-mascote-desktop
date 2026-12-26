@@ -28,10 +28,14 @@ export const ANIM_LABELS: Readonly<Record<AnimName, string>> = {
   erro: "Deu erro",
   susto: "Levando um susto",
   dormindo: "Dormindo",
+  dormindo_noite: "Dormindo à noite",
   espreguicar: "Espreguiçando",
+  cafe: "Tomando um café",
+  lendo: "Lendo um livro",
   tchau: "Dando tchau",
   pendurado: "Pendurado",
   pulo: "Pulando",
+  carinho: "Ganhando carinho",
   desconectado: "Desligado do Claude",
 };
 

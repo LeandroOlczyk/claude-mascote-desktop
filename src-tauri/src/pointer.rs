@@ -32,6 +32,8 @@ pub struct PointerPayload {
     pub x: f64,
     pub y: f64,
     pub near: bool,
+    /// O botão principal do mouse está apertado.
+    pub pressed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -45,6 +47,7 @@ pub struct Sample {
     pub cursor: Point,
     pub window: Rect,
     pub scale: f64,
+    pub pressed: bool,
 }
 
 /// Converte a leitura para o evento (coordenadas lógicas e "perto").
@@ -61,6 +64,7 @@ pub fn payload_for(sample: Sample) -> PointerPayload {
         x: f64::from(sample.cursor.x - sample.window.x) / scale,
         y: f64::from(sample.cursor.y - sample.window.y) / scale,
         near: distance <= NEAR_DISTANCE,
+        pressed: sample.pressed,
     }
 }
 
@@ -109,6 +113,7 @@ pub fn read_sample(hwnd: isize) -> Option<Sample> {
         cursor: win32::cursor_pos()?,
         window: win32::window_rect(hwnd)?,
         scale: win32::window_scale(hwnd),
+        pressed: win32::primary_button_down(),
     })
 }
 
@@ -404,6 +409,7 @@ mod tests {
             cursor: Point { x, y },
             window: WINDOW,
             scale,
+            pressed: false,
         }
     }
 
@@ -444,6 +450,11 @@ mod tests {
             "parado"
         );
         assert!(tracker.update(Some(sample(1101, 550, 1.0))).is_some());
+        let pressed = Sample {
+            pressed: true,
+            ..sample(1101, 550, 1.0)
+        };
+        assert!(tracker.update(Some(pressed)).unwrap().pressed);
         let leaving = tracker.update(Some(sample(3000, 550, 1.0))).unwrap();
         assert!(!leaving.near);
         assert!(
@@ -462,7 +473,8 @@ mod tests {
             PointerPayload {
                 x: 100.0,
                 y: 50.0,
-                near: false
+                near: false,
+                pressed: false
             }
         );
         assert!(tracker.update(None).is_none());

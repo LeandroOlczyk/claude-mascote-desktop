@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ClickThroughGate,
   DRAG_THRESHOLD_PX,
@@ -6,6 +6,13 @@ import {
   GAZE_DEAD_ZONE_PX,
   GAZE_RANGE_PX,
   gazeDirection,
+  HOVER_DWELL_MS,
+  HOVER_LEAVE_MS,
+  HoverIntent,
+  PETTING_PAUSE_MS,
+  PETTING_WINDOW_MS,
+  PettingDetector,
+  STROKE_MIN_PX,
 } from "./interaction";
 
 describe("gazeDirection", () => {
@@ -172,5 +179,145 @@ describe("DragDetector", () => {
     drag.press([5, 5]);
     drag.release();
     expect(drag.discardClick()).toBe(false);
+  });
+});
+
+describe("HoverIntent", () => {
+  let changes: boolean[];
+  let hover: HoverIntent;
+  const pass = (ms: number) => vi.advanceTimersByTime(ms);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    changes = [];
+    const scheduler = {
+      setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms) as unknown as number,
+      clearTimeout: (handle: number) => clearTimeout(handle),
+    };
+    hover = new HoverIntent(scheduler, (hovering) => changes.push(hovering));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("avisa quando o cursor para e quando ele sai", () => {
+    hover.moveTo([10, 10]);
+    pass(HOVER_DWELL_MS - 1);
+    expect(changes).toEqual([]);
+    pass(1);
+    expect(changes).toEqual([true]);
+    hover.moveTo(null);
+    pass(HOVER_LEAVE_MS);
+    expect(changes).toEqual([true, false]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("andar recomeça a contagem; tremer, não", () => {
+    hover.moveTo([10, 10]);
+    pass(HOVER_DWELL_MS - 100);
+    hover.moveTo([20, 10]);
+    pass(HOVER_DWELL_MS - 100);
+    hover.moveTo([22, 11]);
+    pass(99);
+    expect(changes).toEqual([]);
+    pass(1);
+    expect(changes).toEqual([true]);
+  });
+
+  it("passar por um vão não conta como sair", () => {
+    hover.moveTo([10, 10]);
+    pass(HOVER_DWELL_MS);
+    hover.moveTo(null);
+    pass(HOVER_LEAVE_MS - 1);
+    hover.moveTo([12, 10]);
+    pass(5_000);
+    expect(changes).toEqual([true]);
+  });
+
+  it("sair antes de abrir não avisa nada", () => {
+    hover.moveTo([10, 10]);
+    hover.moveTo(null);
+    pass(5_000);
+    expect(changes).toEqual([]);
+  });
+
+  it("dispensado, só volta depois de sair", () => {
+    hover.moveTo([10, 10]);
+    pass(HOVER_DWELL_MS);
+    hover.dismiss();
+    hover.moveTo([30, 10]);
+    pass(5_000);
+    expect(changes).toEqual([true]);
+    hover.moveTo(null);
+    pass(HOVER_LEAVE_MS);
+    hover.moveTo([10, 10]);
+    pass(HOVER_DWELL_MS);
+    expect(changes).toEqual([true, true]);
+  });
+
+  it("dispensado com o cursor fora, continua valendo", () => {
+    hover.dismiss();
+    hover.moveTo([10, 10]);
+    pass(HOVER_DWELL_MS);
+    expect(changes).toEqual([true]);
+  });
+});
+
+describe("PettingDetector", () => {
+  let petting: PettingDetector;
+  let t: number;
+
+  beforeEach(() => {
+    petting = new PettingDetector();
+    t = 0;
+  });
+
+  /** O cursor passa por estes x, um a cada `every` ms. true se virou carinho. */
+  const go = (xs: number[], { over = true, every = 100 } = {}): boolean => {
+    let petted = false;
+    for (const x of xs) {
+      t += every;
+      petted = petting.move([x, 50], over, t) || petted;
+    }
+    return petted;
+  };
+
+  it("três voltas são um carinho", () => {
+    expect(go([0, 30, 60, 30, 0, 30, 60])).toBe(false);
+    expect(go([30])).toBe(true);
+  });
+
+  it("as passadas podem começar e acabar fora dele", () => {
+    const pass = (from: number, to: number): boolean[] =>
+      [0, 1, 2, 3, 4].map((i) => petting.move([from + ((to - from) * i) / 4, 50], i === 2, (t += 50)));
+    const moves = [pass(0, 80), pass(80, 0), pass(0, 80), pass(80, 0)].flat();
+    expect(moves.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("passar reto, ir e voltar uma vez, tremer ou andar ao lado não são", () => {
+    expect(go([0, 30, 60, 90, 120])).toBe(false);
+    petting.reset();
+    expect(go([0, 60, 0])).toBe(false);
+    petting.reset();
+    const shake = STROKE_MIN_PX - 1;
+    expect(go([0, shake, 0, shake, 0, shake, 0, shake, 0])).toBe(false);
+    petting.reset();
+    expect(go([0, 60, 0, 60, 0, 60, 0], { over: false })).toBe(false);
+  });
+
+  it("devagar demais não é", () => {
+    expect(go([0, 60, 0, 60, 0, 60, 0], { every: PETTING_WINDOW_MS / 2 + 1 })).toBe(false);
+  });
+
+  it("o cursor que foi para longe recomeça", () => {
+    go([0, 60, 0, 60]);
+    petting.move(null, false, t);
+    expect(go([0, 60])).toBe(false);
+  });
+
+  it("depois de um carinho, faz uma pausa", () => {
+    const strokes = [0, 60, 0, 60, 0];
+    expect(go(strokes)).toBe(true);
+    expect(go([...strokes, ...strokes])).toBe(false);
+    t += PETTING_PAUSE_MS;
+    expect(go(strokes)).toBe(true);
   });
 });

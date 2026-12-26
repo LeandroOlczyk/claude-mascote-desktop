@@ -24,12 +24,13 @@ mod single_instance;
 mod skins;
 mod state;
 mod tray;
+mod usage;
 mod watcher;
 mod win32;
 mod window_pos;
 
-use std::path::PathBuf;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -38,6 +39,7 @@ use connection::{Connection, ConnectionStatus};
 use skins::{Roots, SkinPayload};
 use state::{SettingsStore, WindowState};
 use tray::TrayMenu;
+use usage::Transcripts;
 
 /// Porta padrão do servidor local que recebe os hooks.
 pub const DEFAULT_PORT: u16 = 47823;
@@ -135,6 +137,31 @@ fn focus_waiting_window(
     focus::focus_waiting_window(state.hwnd, project.as_deref())
 }
 
+/// Tokens novos da tarefa que começou há `ago_ms`; `None` se não der para contar.
+#[tauri::command]
+async fn task_tokens(session_id: String, ago_ms: u64, app: AppHandle) -> Option<u64> {
+    let since = SystemTime::now().checked_sub(Duration::from_millis(ago_ms))?;
+    count_tokens(app, move |all| all.task_tokens(&session_id, since)).await
+}
+
+/// O tamanho da conversa, em tokens; `None` se não der para saber.
+#[tauri::command]
+async fn conversation_tokens(session_id: String, app: AppHandle) -> Option<u64> {
+    count_tokens(app, move |all| all.conversation_tokens(&session_id)).await
+}
+
+/// Lê os arquivos (podem ter dezenas de MB) numa thread própria para isso.
+async fn count_tokens(
+    app: AppHandle,
+    count: impl FnOnce(&Transcripts) -> Option<u64> + Send + 'static,
+) -> Option<u64> {
+    let counting = tauri::async_runtime::spawn_blocking(move || count(&app.state::<Transcripts>()));
+    counting.await.unwrap_or_else(|error| {
+        log_error!("tokens", "a contagem parou no meio: {error}");
+        None
+    })
+}
+
 /// Ajusta a janela ao conteúdo (sprite, objetos e balão), mantendo o canto ancorado.
 #[tauri::command]
 fn set_content_size(
@@ -207,6 +234,8 @@ fn run_app(instance: Option<single_instance::Instance>) {
             start_drag,
             open_menu,
             focus_waiting_window,
+            task_tokens,
+            conversation_tokens,
             set_content_size
         ])
         .setup(move |app| {
@@ -261,10 +290,16 @@ fn setup(app: &AppHandle) -> SetupResult {
     app.manage(roots);
     app.manage(focus::Throttle::default());
 
+    let claude_settings = hooks_installer::user_settings_path();
+    let conversations = claude_settings
+        .as_deref()
+        .and_then(Path::parent)
+        .map(|dir| dir.join("projects"));
+    app.manage(Transcripts::new(conversations));
     let port = config::configured_port(config::process_env);
     app.manage(Connection::new(
         server::start(app.clone(), port),
-        hooks_installer::user_settings_path(),
+        claude_settings,
     ));
 
     tray::setup(app, &characters)?;

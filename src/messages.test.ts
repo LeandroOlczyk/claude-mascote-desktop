@@ -2,12 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   durationText,
   failureMessage,
+  finishedAgo,
   helloMessage,
   notificationMessage,
   permissionMessage,
   readySpeech,
+  restingFor,
   STUMBLE_MESSAGE,
+  tokensText,
   toolMessage,
+  workingFor,
 } from "./messages";
 
 const FILE_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit", "Read"];
@@ -110,9 +114,45 @@ describe("outras frases", () => {
   });
 
   it("a tarefa pronta diz o projeto, o tempo e quantas outras há", () => {
-    expect(readySpeech("meu-app", 720_000, 0)).toEqual({ title: "meu-app", message: "Terminei! Levou 12 min" });
-    expect(readySpeech(null, 720_000, 1)).toEqual({ message: "Terminei! Levou 12 min", note: "E mais 1 tarefa pronta" });
-    expect(readySpeech(null, 720_000, 3).note).toBe("E mais 3 tarefas prontas");
+    expect(readySpeech("meu-app", 720_000, null, 0)).toEqual({ title: "meu-app", message: "Terminei! Levou 12 min" });
+    expect(readySpeech(null, 720_000, null, 1)).toEqual({ message: "Terminei! Levou 12 min", note: "E mais 1 tarefa pronta" });
+    expect(readySpeech(null, 720_000, null, 3).note).toBe("E mais 3 tarefas prontas");
+  });
+
+  it("e quantos tokens gastou, quando se sabe", () => {
+    expect(readySpeech("meu-app", 720_000, 85_300, 0).note).toBe("Usou 85 mil tokens");
+    expect(readySpeech("meu-app", 720_000, 85_300, 1).note).toBe("Usou 85 mil tokens. E mais 1 tarefa pronta");
+  });
+
+  it.each([
+    [0, "menos de mil tokens"],
+    [999, "menos de mil tokens"],
+    [1_000, "mil tokens"],
+    [1_499, "mil tokens"],
+    [1_500, "2 mil tokens"],
+    [85_300, "85 mil tokens"],
+    [999_499, "999 mil tokens"],
+    [999_500, "1 milhão de tokens"],
+    [1_249_000, "1,2 milhão de tokens"],
+    [1_960_000, "2 milhões de tokens"],
+    [5_300_000, "5,3 milhões de tokens"],
+    [120_000_000, "120 milhões de tokens"],
+  ])("%d tokens → %s", (tokens, text) => {
+    expect(tokensText(tokens)).toBe(text);
+  });
+
+  it("há quanto tempo: em segundos no primeiro minuto, e sem arredondar para cima", () => {
+    expect(workingFor("Editando carrinho.ts", 0)).toBe("Editando carrinho.ts, há 1 s");
+    expect(workingFor("Organizando a memória...", 59_900)).toBe("Organizando a memória, há 59 s");
+    expect(restingFor(119_000)).toBe("Parado há 1 min");
+    expect(finishedAgo(65 * 60_000)).toBe("Terminei há 1 h 05 min");
+  });
+
+  it("um nome de arquivo comprido é cortado no meio: o tempo e a extensão continuam no balão", () => {
+    expect(workingFor("Editando ControladorDePedidosDoCliente.test.ts", 12 * 60_000)).toBe(
+      "Editando ControladorDeP….test.ts, há 12 min",
+    );
+    expect(workingFor("Editando carrinho-de-compras.ts", 5_000)).toBe("Editando carrinho-de-compras.ts, há 5 s");
   });
 
   it("saudação com e sem a pasta do projeto", () => {

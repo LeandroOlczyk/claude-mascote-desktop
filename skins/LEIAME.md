@@ -64,11 +64,16 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 | espreguicar, olhar_esquerda, olhar_direita | acordar; cursor perto, de um lado | ocioso |
 | pendurado | enquanto o usuário arrasta o mascote | susto |
 | pulo | clique no corpo | feliz |
+| carinho | cursor indo e voltando em cima dele | sorrir |
+| cafe, lendo | de vez em quando, parado (café só de manhã) | ocioso |
+| dormindo_noite | dormindo entre 22 h e 6 h | dormindo |
 | desconectado | sem ligação com o Claude Code (na skin `claude`, corpo cinza e murcho) | ocioso |
 
 ## Objetos (`skins/_comum`)
 
-Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem, exclamação e tomada são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo.
+Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem, exclamação, tomada, coração, caneca, livro e touca são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa, papéis e caneca, na `mao`; o notebook do terminal e do editor e o livro são posicionados pela `mao`, mas ficam à frente do corpo.
+
+A touca e a caneca acompanham os quadros de `dormindo` (4) e de `cafe` (6) da skin `claude`: a touca pousa uns 10 px abaixo da `cabeca`, porque o corpo dela se achata para dormir. Se o seu personagem dorme em outra pose, confira em **Ver todas as animações**.
 
 - `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 1 a 6 quadros (as dos ajudantes, até 9) de no máximo 24×24 (cada objeto pode ter o seu tamanho).
 - `_comum/objetos.json`: `{ "<animação lógica>": [ { "tag": "terminal", "ponto": "mao", "deslocamento": [dx, dy] } ] }`, com `ponto` igual a `"cabeca"` ou `"mao"`.

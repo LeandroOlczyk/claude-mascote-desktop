@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BubbleOptions } from "./bubble";
 import { ANIM_LABELS, CATALOG_STEP_MS } from "./catalog";
-import { type BubbleView, FOCUS_FAILED_MESSAGE, FOCUS_CLICK_COOLDOWN_MS, NOTHING_YET_MESSAGE, PetController, type PetView, FOCUS_FAILED_NOTE, REPLY_BUBBLE_MS } from "./controller";
+import { type BubbleView, type PetActions, FOCUS_FAILED_MESSAGE, FOCUS_CLICK_COOLDOWN_MS, NOTHING_YET_MESSAGE, PetController, type PetView, FOCUS_FAILED_NOTE, REPLY_BUBBLE_MS } from "./controller";
 import { OFFLINE_BUBBLE_MS, SLEEPING_HINT, WORK_BUBBLE_GAP_MS, WORK_BUBBLE_MS } from "./presentation";
 import type { Scheduler } from "./sprite";
 import { type AnimName, ANIM_CATALOG, type ClaudeEvent, PetMachine } from "./stateMachine";
@@ -58,6 +58,13 @@ const view: PetView = {
   setFlag: (up, animated) => (flag = { up, animated }),
   setHelpers: (list, animated) => (helpers = { activities: list.map(({ activity }) => activity), animated }),
 };
+/** Meio da tarde: nem café, nem touca. */
+const DAYTIME = new Date(2026, 11, 26, 15);
+const actions: PetActions = {
+  focusWaitingWindow: (project) => focus(project),
+  taskTokens: () => Promise.resolve(null),
+  conversationTokens: () => Promise.resolve(null),
+};
 const bubble: BubbleView = { show: (message, options) => bubbles.push({ message, options }) };
 
 const lastBubble = (): Shown | undefined => bubbles[bubbles.length - 1];
@@ -73,7 +80,7 @@ beforeEach(() => {
   scheduler = new FakeScheduler();
   focus = vi.fn(() => Promise.resolve(true));
   machine = new PetMachine({}, () => clock);
-  pet = new PetController(machine, view, bubble, { focusWaitingWindow: focus }, scheduler, () => clock);
+  pet = new PetController(machine, view, bubble, actions, scheduler, () => clock, () => DAYTIME);
   pet.start();
   calls.length = 0;
   bubbles.length = 0;
@@ -754,7 +761,7 @@ describe("falha ao tocar", () => {
         throw new Error(`sem ${anim}`);
       },
     };
-    const other = new PetController(machine, broken, bubble, { focusWaitingWindow: focus }, scheduler, () => clock);
+    const other = new PetController(machine, broken, bubble, actions, scheduler, () => clock, () => DAYTIME);
     expect(() => other.handleEvent(event("Stop"))).not.toThrow();
     expect(error).toHaveBeenCalled();
     error.mockRestore();

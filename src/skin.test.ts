@@ -181,6 +181,10 @@ describe("resolveTag", () => {
     ["olhar_direita", "t-ocioso"],
     ["pendurado", "t-alerta"],
     ["pulo", "t-feliz"],
+    ["carinho", "t-feliz"],
+    ["cafe", "t-ocioso"],
+    ["lendo", "t-ocioso"],
+    ["dormindo_noite", "t-dorm"],
   ])("%s cai em %s", (anim, esperado) => {
     expect(resolveTag(skinWith(), anim)).toBe(esperado);
   });

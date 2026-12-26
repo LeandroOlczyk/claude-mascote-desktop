@@ -16,6 +16,8 @@ export interface PointerActions {
   click(): void;
   doubleClick(): void;
   setGaze(gaze: GazeAnim | null): void;
+  /** O cursor se mexeu (null: longe do mascote). `isOverBody`: está sobre um pixel dele; `pressed`: com o botão apertado. */
+  moveCursor(cursor: Point | null, isOverBody: boolean, pressed: boolean): void;
   setDragging(dragging: boolean): void;
 }
 
@@ -79,11 +81,12 @@ export function bindPointer(
   });
 
   return {
-    onPointer({ x, y, near }) {
+    onPointer({ x, y, near, pressed }) {
       const cursor: Point | null = near ? [x, y] : null;
       gate.moveTo(cursor);
       const center = target.bodyCenter();
       actions.setGaze(center === null ? null : gazeDirection(cursor, center));
+      actions.moveCursor(cursor, cursor !== null && target.hitTest(x, y), pressed);
     },
     onDrag({ dragging }) {
       actions.setDragging(dragging);

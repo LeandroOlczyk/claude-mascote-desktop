@@ -78,6 +78,8 @@ export interface PointerPayload {
   x: number;
   y: number;
   near: boolean;
+  /** O botão principal do mouse está apertado. */
+  pressed: boolean;
 }
 
 export const isPointerPayload = (value: unknown): value is PointerPayload =>
@@ -86,7 +88,8 @@ export const isPointerPayload = (value: unknown): value is PointerPayload =>
   Number.isFinite(value.x) &&
   typeof value.y === "number" &&
   Number.isFinite(value.y) &&
-  typeof value.near === "boolean";
+  typeof value.near === "boolean" &&
+  typeof value.pressed === "boolean";
 
 export interface DragPayload {
   dragging: boolean;
@@ -110,6 +113,9 @@ export interface ConnectionPayload {
 
 export const isConnectionPayload = (value: unknown): value is ConnectionPayload =>
   isRecord(value) && (value.message === null || (typeof value.message === "string" && value.message !== ""));
+
+/** Valida uma contagem de tokens. null: o Rust não conseguiu contar. */
+export const parseTokenCount = (raw: unknown): number | null => (raw === null ? null : asNumber(raw, "tokens", 0, 1e12));
 
 export interface HooksReinstalledPayload {
   ok: boolean;

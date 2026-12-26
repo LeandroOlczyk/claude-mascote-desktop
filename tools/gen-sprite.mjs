@@ -28,6 +28,8 @@ const AMARELO = hex('#F7D154');
 const CINZA = hex('#9AA0A6');
 const CINZA_CLARO = hex('#D2D6DA');
 const MARROM = hex('#8B5A2B');
+const VERMELHO = hex('#E5484D');
+const AZUL_NOITE = hex('#4A62A8');
 // Sem ligação com o Claude Code, o corpo perde a cor (e por isso não segue a do menu).
 const CORPO_DESLIGADO = hex('#A7ABB0');
 const TELA_APAGADA = hex('#2B3036');
@@ -204,6 +206,7 @@ const desligado = ({ duracao, desenhar }) => ({
 const BRACOS_NO_AR = { bracoE: 'cimaFora', bracoD: 'cimaFora' };
 const BRACOS_DOBRADOS = { bracoE: 'meio', bracoD: 'meio' };
 const ESPANTO = { olhos: 'arregalado' };
+const SEGURANDO_O_LIVRO = { bracoE: 'frente', bracoD: 'frente' };
 
 function olhar(direcao) {
   const base = { olhar: [3 * direcao, 0], inclinacao: direcao };
@@ -409,6 +412,34 @@ const ANIMACOES_CORPO = [
   {
     tag: 'jump',
     quadros: [...pulo({}, 7, { bracoE: 'cima', bracoD: 'cima' }), corpo(150)],
+  },
+  // Carinho: olhos fechados de contente, acompanhando a mão devagar, enquanto o coração sobe.
+  {
+    tag: 'pet',
+    quadros: [0, 1, 0, -1, 0, 0].map((inclinacao, i) => corpo(i === 5 ? 250 : 320, { olhos: 'feliz', achatar: i < 4 ? 1 : 0, inclinacao })),
+  },
+  // Café: segura a caneca, toma um gole de olhos fechados e fica contente. Tudo devagar.
+  {
+    tag: 'coffee',
+    quadros: [
+      corpo(1100, { bracoD: 'frente' }),
+      corpo(1100, { bracoD: 'frente' }),
+      corpo(350, { olhos: 'semicerrado' }),
+      corpo(1100, { olhos: 'fechado' }),
+      corpo(1100, { olhos: 'feliz', bracoD: 'frente' }),
+      corpo(1100, { bracoD: 'frente' }),
+    ],
+  },
+  // Lendo: uma página, a outra, e vira.
+  {
+    tag: 'read',
+    quadros: [
+      corpo(2200, { ...SEGURANDO_O_LIVRO, olhar: [-1, 1] }),
+      corpo(2200, { ...SEGURANDO_O_LIVRO, olhar: [1, 1] }),
+      corpo(110, { ...SEGURANDO_O_LIVRO, olhos: 'piscando' }),
+      corpo(200, { ...SEGURANDO_O_LIVRO, olhar: [1, 1], bracoD: 'baixo' }),
+      corpo(200, { ...SEGURANDO_O_LIVRO, olhar: [0, 1], bracoD: 'baixo' }),
+    ],
   },
   // Desconectado: parado e murcho, para se notar de relance sem chamar a atenção.
   {
@@ -631,6 +662,77 @@ function desenharTomada(c) {
   for (const [x, y] of FIO) retangulo(c, x, y, x + 1, y, CONTORNO);
 }
 
+// Coração 16×24: sai da cabeça, cresce enquanto sobe e some num brilho.
+const CORACOES = [
+  ['## ##', '#####', ' ### ', '  #  '],
+  [' ## ## ', '#######', '#######', ' ##### ', '  ###  ', '   #   '],
+  [' ##   ## ', '#### ####', '#########', '#########', ' ####### ', '  #####  ', '   ###   ', '    #    '],
+];
+const SUBIDA_CORACAO = [[0, 19, 0], [1, 14, 1], [2, 9, 0], [2, 6, -1], [2, 4, 0]]; // [tamanho, topo, desvio]
+
+function desenharCoracao(c, passo) {
+  const subida = SUBIDA_CORACAO[passo];
+  if (subida === undefined) {
+    pontos(c, [[3, 3], [12, 3], [8, 1], [4, 9], [11, 9]], VERMELHO);
+    return;
+  }
+  const [tamanho, topo, desvio] = subida;
+  const linhas = CORACOES[tamanho];
+  const esquerda = 8 - (linhas[0].length >> 1) + desvio;
+  linhas.forEach((texto, y) => [...texto].forEach((marca, x) => marca === '#' && pixel(c, esquerda + x, topo + y, VERMELHO)));
+  if (tamanho > 0) pontos(c, [[1, 1], [2, 1]], BRANCO, [esquerda, topo]);
+  contornar(c);
+}
+
+// Caneca 20×20: na mão, soltando vapor, ou na boca.
+const CANECA_NA_MAO = [8, 9];
+const CANECA_NA_BOCA = [3, 13];
+const GOLE = [2, 3];
+const VAPOR = [
+  [[2, -6], [2, -5], [3, -4], [3, -3], [5, -5], [5, -4]],
+  [[3, -6], [3, -5], [2, -4], [2, -3], [5, -4], [5, -3]],
+];
+
+function desenharCaneca(c, passo) {
+  const naBoca = GOLE.includes(passo);
+  const [x, y] = naBoca ? CANECA_NA_BOCA : CANECA_NA_MAO;
+  retangulo(c, x, y, x + 6, y + 5, BRANCO);
+  retangulo(c, x + 1, y, x + 5, y, MARROM);
+  retangulo(c, x, y + 5, x + 6, y + 5, CINZA_CLARO);
+  pontos(c, [[7, 1], [8, 1], [8, 2], [8, 3], [7, 3]], BRANCO, [x, y]);
+  contornar(c);
+  if (!naBoca) pontos(c, VAPOR[passo % 2], CINZA_CLARO, [x, y]);
+}
+
+// Livro 24×13 aberto, no lugar do notebook. Nos dois últimos quadros a página vira da direita para a esquerda.
+const LINHAS_LIVRO = [[4, 5], [4, 6], [4, 4]];
+const PAGINA_VIRANDO = { 3: [13, 17], 4: [6, 10] };
+
+function desenharLivro(c, passo) {
+  retangulo(c, 1, 3, 22, 11, MARROM);
+  for (const x of [2, 12]) {
+    retangulo(c, x, 2, x + 9, 10, BRANCO);
+    LINHAS_LIVRO.forEach(([recuo, tamanho], i) => retangulo(c, x + recuo - 2, 4 + i * 2, x + recuo - 3 + tamanho, 4 + i * 2, CINZA));
+  }
+  retangulo(c, 11, 3, 12, 10, CINZA_CLARO);
+  const virando = PAGINA_VIRANDO[passo];
+  if (virando !== undefined) retangulo(c, virando[0], 1, virando[1], 9, CINZA_CLARO);
+  contornar(c);
+}
+
+// Touca de dormir 20×15: caída para o lado, com pompom. Sobe e desce com a respiração do corpo (`sleep`).
+const TOUCA = [[4, 8], [3, 11], [3, 13], [4, 14], [6, 15], [7, 16], [8, 17]]; // [x inicial, x final] de cada linha, do topo à barra
+
+function desenharTouca(c, passo) {
+  c.dy = [2, 1, 0, 1][passo];
+  TOUCA.forEach(([x0, x1], i) => retangulo(c, x0, 1 + i, x1, 1 + i, AZUL_NOITE));
+  retangulo(c, 2, 3, 3, 5, AZUL_NOITE);
+  retangulo(c, 1, 6, 3, 8, BRANCO);
+  retangulo(c, 7, 8, 18, 10, BRANCO);
+  retangulo(c, 7, 10, 18, 10, CINZA_CLARO);
+  contornar(c);
+}
+
 const OBJETOS = [
   objeto('lampada', 16, 18, [1000], (c) => desenharLampada(c, RAIOS_ACESA)),
   objeto('lampada_acendendo', 16, 18, [250, 180, 180, 500], (c, passo) => desenharLampada(c, RAIOS_ACENDENDO[passo])),
@@ -646,6 +748,10 @@ const OBJETOS = [
   objeto('papeis', 20, 16, [400, 400, 400, 700], desenharPapeis),
   objeto('exclamacao', 12, 16, [120, 120, 120, 120], desenharExclamacao),
   objeto('tomada', 15, 19, [1000], desenharTomada),
+  objeto('coracao', 16, 24, [320, 320, 320, 320, 320, 250], desenharCoracao),
+  objeto('caneca', 20, 20, [1100, 1100, 350, 1100, 1100, 1100], desenharCaneca),
+  objeto('livro', 24, 13, [2200, 2200, 110, 200, 200], desenharLivro),
+  objeto('touca', 20, 15, [1000, 800, 1000, 800], desenharTouca),
 ];
 
 // ---------- Ajudantes (skins/_comum) ----------
@@ -821,6 +927,13 @@ const OBJETOS_POR_ANIMACAO = {
   acender: [{ tag: 'lampada_acendendo', ponto: 'cabeca', deslocamento: [0, -2] }],
   alerta: [{ tag: 'lampada', ponto: 'cabeca', deslocamento: [0, -2] }],
   dormindo: [{ tag: 'zzz', ponto: 'cabeca', deslocamento: [9, 10] }],
+  dormindo_noite: [
+    { tag: 'touca', ponto: 'cabeca', deslocamento: [-7, 14] },
+    { tag: 'zzz', ponto: 'cabeca', deslocamento: [12, 10] },
+  ],
+  carinho: [{ tag: 'coracao', ponto: 'cabeca', deslocamento: [0, -2] }],
+  cafe: [{ tag: 'caneca', ponto: 'mao', deslocamento: [0, 6] }],
+  lendo: [{ tag: 'livro', ponto: 'mao', deslocamento: [-14, 13] }],
   feliz: [{ tag: 'confete', ponto: 'cabeca', deslocamento: [0, 6] }],
   tropeco: [{ tag: 'fumaca', ponto: 'cabeca', deslocamento: [0, 20] }],
   erro: [{ tag: 'nuvem', ponto: 'cabeca', deslocamento: [0, -3] }],
@@ -1017,10 +1130,14 @@ const SKIN = {
     erro: 'error',
     susto: 'startle',
     dormindo: 'sleep',
+    dormindo_noite: 'sleep',
     espreguicar: 'stretch',
+    cafe: 'coffee',
+    lendo: 'read',
     tchau: 'bye',
     pendurado: 'dangle',
     pulo: 'jump',
+    carinho: 'pet',
     desconectado: 'offline',
   },
 };

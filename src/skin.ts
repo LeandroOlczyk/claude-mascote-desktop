@@ -31,6 +31,10 @@ const FALLBACK: Readonly<Partial<Record<AnimName, AnimName>>> = {
   tchau: "feliz",
   espreguicar: "ocioso",
   pulo: "feliz",
+  carinho: "sorrir",
+  cafe: "ocioso",
+  lendo: "ocioso",
+  dormindo_noite: "dormindo",
   desconectado: "ocioso",
 };
 

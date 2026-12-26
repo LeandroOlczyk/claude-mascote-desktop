@@ -7,6 +7,7 @@ import {
   isMenuActionPayload,
   isPointerPayload,
   parseSettings,
+  parseTokenCount,
 } from "./contracts";
 import { BODY_COLORS } from "./palette";
 
@@ -50,8 +51,9 @@ describe("parseSettings", () => {
 
 describe("payloads de eventos", () => {
   it("pointer", () => {
-    expect(isPointerPayload({ x: 1.5, y: -2, near: true })).toBe(true);
-    expect(isPointerPayload({ x: Number.NaN, y: 0, near: true })).toBe(false);
+    expect(isPointerPayload({ x: 1.5, y: -2, near: true, pressed: false })).toBe(true);
+    expect(isPointerPayload({ x: Number.NaN, y: 0, near: true, pressed: false })).toBe(false);
+    expect(isPointerPayload({ x: 1.5, y: -2, near: true })).toBe(false);
     expect(isPointerPayload({ x: 1, y: 2 })).toBe(false);
     expect(isPointerPayload(null)).toBe(false);
   });
@@ -78,5 +80,14 @@ describe("payloads de eventos", () => {
     expect(isHooksReinstalledPayload({ ok: true, message: "Pronto" })).toBe(true);
     expect(isHooksReinstalledPayload({ ok: true })).toBe(false);
     expect(isHooksReinstalledPayload({ ok: 1, message: "x" })).toBe(false);
+  });
+});
+
+describe("contagem de tokens", () => {
+  it("aceita um número ou null, e nada mais", () => {
+    expect(parseTokenCount(null)).toBeNull();
+    expect(parseTokenCount(0)).toBe(0);
+    expect(parseTokenCount(85_300)).toBe(85_300);
+    for (const bad of [undefined, "85", -1, Number.NaN, 1.8e19, {}]) expect(() => parseTokenCount(bad)).toThrow(/tokens/);
   });
 });

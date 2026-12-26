@@ -13,6 +13,7 @@ import {
   isPointerPayload,
   type MenuActionPayload,
   parseSettings,
+  parseTokenCount,
   type PointerPayload,
   type Settings,
 } from "./contracts";
@@ -43,6 +44,14 @@ export const openMenu = (): Promise<void> => invoke("open_menu");
 
 export const focusWaitingWindow = (project: string | null): Promise<boolean> =>
   invoke<boolean>("focus_waiting_window", { project });
+
+/** Tokens novos da tarefa que começou há `agoMs`; null se não der para contar. */
+export const taskTokens = async (sessionId: string, agoMs: number): Promise<number | null> =>
+  parseTokenCount(await invoke<unknown>("task_tokens", { sessionId, agoMs: Math.max(0, Math.round(agoMs)) }));
+
+/** O tamanho da conversa, em tokens; null se não der para saber. */
+export const conversationTokens = async (sessionId: string): Promise<number | null> =>
+  parseTokenCount(await invoke<unknown>("conversation_tokens", { sessionId }));
 
 export const setContentSize = ({ width, height }: ContentSize): Promise<void> =>
   invoke("set_content_size", { width, height });
