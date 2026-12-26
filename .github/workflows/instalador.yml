@@ -121,7 +121,9 @@ jobs:
             Write-Error "Esperava 1 instalador (*-setup.exe) no artefato e encontrei $($files.Count)."
             exit 1
           }
-          gh release create $env:TAG_NAME $files[0].FullName --draft --verify-tag --title "ClaudePet $env:TAG_NAME" --generate-notes
+          # Nome sem a versão: o botão "Baixar" do README aponta para releases/latest/download/ClaudePet-instalador.exe.
+          $setup = Rename-Item -Path $files[0].FullName -NewName 'ClaudePet-instalador.exe' -PassThru
+          gh release create $env:TAG_NAME $setup.FullName --draft --verify-tag --title "ClaudePet $env:TAG_NAME" --generate-notes
           if ($LASTEXITCODE -ne 0) {
             Write-Error "Não consegui criar a Release. Veja se já existe uma Release com a tag $env:TAG_NAME."
             exit 1

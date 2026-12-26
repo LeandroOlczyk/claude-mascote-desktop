@@ -14,7 +14,7 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
 - `npm install` · tipos: `npm run typecheck` · testes TS + skin: `npm test` (`vitest run && node --test tools/skin-claude.test.mjs`)
 - Rust (em `src-tauri/`): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (3 testes de link simbólico real são `#[ignore]`).
 - Desenvolvimento: `npm run tauri dev` · Instalador: `npm run tauri build` → `src-tauri/target/release/bundle/nsis/ClaudePet_<versão>_x64-setup.exe`
-- GitHub: `.github/workflows/instalador.yml` (tag `vX.Y.Z` = `version` do tauri.conf.json → Release em rascunho; manual → artefato). Guia: `docs/INSTALAR.md`.
+- GitHub: `.github/workflows/instalador.yml` (tag `vX.Y.Z` = `version` do tauri.conf.json → Release em rascunho; manual → artefato). Guia: `docs/INSTALAR.md`. O botão do `README.md` baixa o `ClaudePet-instalador.exe` da última Release publicada; as imagens de `docs/img` foram montadas com a arte da skin `claude`.
 - Arte provisória: `npm run gen:sprite` (gera `skins/claude`, `skins/_comum`, `tools/icon.png` e, a partir dele, os ícones do app em `src-tauri/icons`).
 - Simular eventos: `powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm test" [-Cwd C:\proj\app]` · `-Agent a1` faz dele o evento de um ajudante · `-Demo` passa por 27 eventos.
 - Hooks: `ClaudePet.exe --install-hooks [--port N] [--settings CAMINHO] [--shell auto|bash|powershell]` / `--uninstall-hooks` / `--help`.

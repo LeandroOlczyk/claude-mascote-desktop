@@ -13,8 +13,9 @@ Não precisa ser administrador.
 ## Baixar
 
 1. Entre no repositório do ClaudePet no GitHub. Ele é privado: você precisa estar logado na conta que tem acesso.
-2. Clique em **Releases** (lado direito da página).
-3. Na versão mais nova, abra **Assets** e clique em `ClaudePet_<versão>_x64-setup.exe`.
+2. Clique no botão **Baixar para Windows**, no começo da página.
+
+Para baixar uma versão específica, clique em **Releases** (lado direito da página), escolha a versão, abra **Assets** e clique em `ClaudePet-instalador.exe` (até a 0.1.8, o nome traz a versão: `ClaudePet_<versão>_x64-setup.exe`).
 
 ## Instalar
 
@@ -127,6 +128,6 @@ Abra o arquivo `%APPDATA%\ClaudePet\claudepet.log` (cole esse caminho na barra d
    ```
 5. No GitHub, abra a aba **Actions** e acompanhe o fluxo **Instalador**. Leva alguns minutos. Se a tag não for igual à versão do `tauri.conf.json`, ele para e diz o que trocar.
 6. Quando ficar verde, abra **Releases**. A versão aparece como **rascunho**, com o instalador anexado.
-7. Confira, clique em **Edit** e depois em **Publish release**.
+7. Confira, clique em **Edit** e depois em **Publish release**. O botão **Baixar para Windows** do README passa a entregar esta versão; enquanto ela é rascunho, ele entrega a anterior.
 
 Para só testar o instalador sem publicar: em **Actions**, escolha **Instalador**, clique em **Run workflow** e baixe o arquivo em **Artifacts**, no fim da execução.
