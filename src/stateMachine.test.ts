@@ -10,7 +10,8 @@ import {
 
 const SLEEP = 5 * 60_000;
 const MINUTE = 60_000;
-const DROWSY = 60_000;
+const GOODBYE = 60_000;
+const STALE_WORK = 15 * MINUTE;
 
 let clock = 0;
 let machine: PetMachine;
@@ -135,11 +136,11 @@ describe("tabela de eventos", () => {
     expect(machine.handle(ev("SubagentStop"))).toBeNull();
   });
 
-  it("SessionEnd com uma sessão: sonolento com tchau", () => {
+  it("SessionEnd com uma sessão: dorme com tchau", () => {
     send("SessionStart");
     expect(send("SessionEnd")).toEqual({
-      state: "sonolento",
-      anim: "sonolento",
+      state: "dormindo",
+      anim: "dormindo",
       intro: "tchau",
       message: "Tchau!",
     });
@@ -226,12 +227,130 @@ describe("timers", () => {
     expect(machine.tick()).toMatchObject({ state: "ocioso" });
   });
 
-  it("sessão sem eventos por 5 min volta a ocioso", () => {
-    send("PreToolUse", { toolName: "Bash", detail: "ls" });
-    advance(SLEEP - 1);
+  it.each(["PreToolUse", "UserPromptSubmit"])("%s sem outros eventos dura 15 min, mesmo com o sono em 1 min", (event) => {
+    machine.setSleepMinutes(1);
+    send(event, { toolName: "Bash", detail: "ls" });
+    advance(STALE_WORK - 1);
     expect(machine.tick()).toBeNull();
     advance(1);
-    expect(machine.tick()).not.toBeNull();
+    expect(machine.tick()).toMatchObject({ state: "dormindo" });
+  });
+
+  it("SessionStart que chega depois do primeiro pedido não o interrompe", () => {
+    send("UserPromptSubmit");
+    advance(2_999);
+    expect(machine.handle(ev("SessionStart"))).toBeNull();
+    expect(machine.current()).toMatchObject({ state: "pensando" });
+  });
+
+  it("SessionStart ao retomar uma sessão que morreu trabalhando volta a ocioso", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    advance(3_000);
+    expect(send("SessionStart")).toMatchObject({ state: "ocioso", intro: "acenar" });
+  });
+
+  it("compactação automática no meio do trabalho volta a pensar", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    send("PreCompact", { trigger: "auto" });
+    machine.handle(ev("PreCompact", { trigger: "auto" })); // repetido
+    advance(20_000);
+    expect(send("SessionStart")).toMatchObject({ state: "pensando", intro: null });
+  });
+
+  it.each(["SubagentStop", "PostToolUse", "PostToolUseFailure"])("%s durante a compactação não a interrompe", (event) => {
+    send("SubagentStart");
+    send("PreCompact", { trigger: "auto" });
+    expect(machine.handle(ev(event))).toBeNull();
+    advance(20_000);
+    expect(send("SessionStart")).toMatchObject({ state: "pensando" });
+  });
+
+  it("SubagentStop com o mascote dormindo não o acorda", () => {
+    send("Stop");
+    advance(SLEEP);
+    machine.tick();
+    expect(machine.handle(ev("SubagentStop"))).toBeNull();
+    expect(machine.current().state).toBe("dormindo");
+  });
+
+  it.each([
+    ["manual", "Stop"],
+    ["manual", "UserPromptSubmit"],
+    ["auto", "Stop"],
+  ])("compactação %s depois de %s termina em ocioso", (trigger, before) => {
+    send(before);
+    send("PreCompact", { trigger });
+    machine.handle(ev("PreCompact", { trigger })); // repetido
+    advance(20_000);
+    expect(send("SessionStart")).toMatchObject({ state: "ocioso", intro: null, message: "Memória organizada!" });
+  });
+
+  it("PostToolUse de sessão desconhecida mostra que o Claude está pensando", () => {
+    expect(send("PostToolUse")).toMatchObject({ state: "pensando" });
+  });
+
+  it("PostToolUse atrasado não desfaz o Stop, mas depois de 3 s vale como trabalho novo", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    send("Stop");
+    advance(2_999);
+    expect(machine.handle(ev("PostToolUse"))).toBeNull();
+    advance(1);
+    expect(send("PostToolUse")).toMatchObject({ state: "pensando" });
+  });
+
+  const ENDS = ["Stop", "StopFailure", "Interrupt", "SessionEnd"];
+  const CLOSING = ["PostToolUse", "PostToolUseFailure", "PermissionDenied", "SubagentStop"];
+  it.each(ENDS.flatMap((end) => CLOSING.map((late) => [late, end])))(
+    "%s atrasado depois de %s não deixa o mascote trabalhando",
+    (late, end) => {
+      send("PreToolUse", { toolName: "Bash", detail: "ls" });
+      send(end);
+      const { state } = machine.current();
+      advance(100);
+      machine.handle(ev(late));
+      expect(machine.current().state).toBe(state);
+    },
+  );
+
+  it("SubagentStop bem depois do Stop não reativa o trabalho", () => {
+    send("SubagentStart");
+    send("Stop");
+    advance(60_000);
+    machine.handle(ev("SubagentStop"));
+    expect(machine.current().state).toBe("ocioso");
+  });
+
+  it("evento atrasado não recria nenhuma das sessões encerradas juntas", () => {
+    for (const sessionId of ["a", "b"]) machine.handle(ev("PreToolUse", { sessionId, toolName: "Bash", detail: "ls" }));
+    for (const sessionId of ["a", "b"]) machine.handle(ev("SessionEnd", { sessionId }));
+    for (const sessionId of ["a", "b"]) expect(machine.handle(ev("PostToolUse", { sessionId }))).toBeNull();
+    expect(machine.current().state).toBe("dormindo");
+  });
+
+  it("um pedido novo depois do SessionEnd vale na hora", () => {
+    send("SessionEnd");
+    send("UserPromptSubmit");
+    expect(send("PostToolUseFailure")).toMatchObject({ state: "trabalhando" });
+  });
+
+  it("dormindo, um pedido acorda o mascote mesmo em sessão que ele não conhece", () => {
+    advance(SLEEP);
+    expect(machine.tick()).toMatchObject({ state: "dormindo" });
+    expect(send("UserPromptSubmit", { sessionId: "nova" })).toMatchObject({ state: "pensando", intro: "espreguicar" });
+  });
+
+  it("PostToolUse atrasado não recria a sessão encerrada", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    send("SessionEnd");
+    advance(100);
+    expect(machine.handle(ev("PostToolUse"))).toBeNull();
+    expect(machine.current()).toMatchObject({ state: "dormindo", message: "Tchau!" });
+  });
+
+  it("PostToolUse durante o trabalho mantém a animação da ferramenta", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    advance(10_000);
+    expect(machine.handle(ev("PostToolUse"))).toBeNull();
   });
 
   it("lâmpada resiste a 5 min e expira em 30 min", () => {
@@ -243,22 +362,18 @@ describe("timers", () => {
     expect(machine.tick()).toMatchObject({ state: "dormindo" });
   });
 
-  it("ocioso vira sonolento e depois dormindo", () => {
+  it("ocioso vira dormindo direto", () => {
     send("SessionStart");
     advance(SLEEP - 1);
-    expect(machine.tick()).toBeNull();
-    advance(1);
-    expect(machine.tick()).toEqual({ state: "sonolento", anim: "sonolento", intro: null, message: null });
-    advance(DROWSY - 1);
     expect(machine.tick()).toBeNull();
     advance(1);
     expect(machine.tick()).toEqual({ state: "dormindo", anim: "dormindo", intro: null, message: null });
     expect(machine.tick()).toBeNull();
   });
 
-  it("depois do SessionEnd dorme após 1 minuto", () => {
+  it("o Tchau! some 1 minuto depois do SessionEnd", () => {
     send("SessionEnd");
-    advance(DROWSY - 1);
+    advance(GOODBYE - 1);
     expect(machine.tick()).toBeNull();
     advance(1);
     expect(machine.tick()).toMatchObject({ state: "dormindo", message: null });
@@ -266,7 +381,7 @@ describe("timers", () => {
 
   it("evento que acorda traz a intro espreguicar", () => {
     send("SessionStart");
-    advance(SLEEP + DROWSY);
+    advance(SLEEP);
     machine.tick();
     expect(machine.current().state).toBe("dormindo");
     const out = send("UserPromptSubmit");
@@ -281,18 +396,18 @@ describe("timers", () => {
   it("evento ignorado não acorda o mascote", () => {
     advance(SLEEP);
     expect(machine.handle(ev("Banana"))).toBeNull();
-    expect(machine.current().state).toBe("sonolento");
+    expect(machine.current().state).toBe("dormindo");
   });
 
   it("com duas sessões, cada uma expira no seu tempo e a mais forte aparece", () => {
     send("PreToolUse", { sessionId: "a", toolName: "Bash", detail: "ls" });
-    advance(SLEEP - 1_000);
+    advance(STALE_WORK - 1_000);
     machine.handle(ev("UserPromptSubmit", { sessionId: "b" }));
     expect(machine.tick()).toBeNull(); // "a" ainda trabalha e vence "b" (pensando)
     advance(1_000);
     expect(machine.tick()).toMatchObject({ state: "pensando" }); // "a" expirou
-    advance(SLEEP - 1_000);
-    expect(machine.tick()).toMatchObject({ state: "sonolento" }); // "b" expirou (e o descanso já passou de 5 min)
+    advance(STALE_WORK - 1_000);
+    expect(machine.tick()).toMatchObject({ state: "dormindo" }); // "b" expirou (e o descanso já passou de 5 min)
   });
 
   it("comemorando de uma sessão não esconde o trabalho da outra", () => {
@@ -306,12 +421,12 @@ describe("timers", () => {
 
   it("SessionEnd com o mascote dormindo mostra espreguicar como intro e o balão Tchau!", () => {
     send("SessionStart");
-    advance(SLEEP + DROWSY);
+    advance(SLEEP);
     machine.tick();
     expect(machine.current().state).toBe("dormindo");
     expect(send("SessionEnd")).toEqual({
-      state: "sonolento",
-      anim: "sonolento",
+      state: "dormindo",
+      anim: "dormindo",
       intro: "espreguicar",
       message: "Tchau!",
     });
@@ -363,6 +478,8 @@ describe("isClaudeEvent", () => {
     expect(isClaudeEvent({ ...ev("Stop"), project: null })).toBe(true);
     expect(isClaudeEvent({ ...ev("Stop"), project: "meu-app" })).toBe(true);
     expect(isClaudeEvent({ ...ev("Stop"), project: 3 })).toBe(false);
+    expect(isClaudeEvent({ ...ev("PreCompact"), trigger: "auto" })).toBe(true);
+    expect(isClaudeEvent({ ...ev("PreCompact"), trigger: 3 })).toBe(false);
   });
 
   it("aceita o contrato e rejeita formatos errados", () => {
@@ -394,11 +511,9 @@ describe("clique no mascote (poke)", () => {
     expect(machine.poke()).toEqual({ state: "ocioso", anim: "ocioso", intro: "pulo", message: null });
   });
 
-  it("é ignorado sonolento e dormindo", () => {
+  it("é ignorado dormindo", () => {
     send("SessionStart");
     advance(SLEEP);
-    expect(machine.poke()).toBeNull();
-    advance(DROWSY);
     expect(machine.poke()).toBeNull();
   });
 
@@ -417,16 +532,16 @@ describe("clique no mascote (poke)", () => {
 describe("duplo clique (wake)", () => {
   it("dormindo: espreguiça, volta a ocioso e zera o descanso", () => {
     send("SessionStart");
-    advance(SLEEP + DROWSY);
+    advance(SLEEP);
     machine.tick();
     expect(machine.wake()).toEqual({ state: "ocioso", anim: "ocioso", intro: "espreguicar", message: null });
     advance(SLEEP - 1);
     expect(machine.tick()).toBeNull();
     advance(1);
-    expect(machine.tick()).toMatchObject({ state: "sonolento" });
+    expect(machine.tick()).toMatchObject({ state: "dormindo" });
   });
 
-  it("sonolento também acorda, e apaga o Tchau!", () => {
+  it("logo depois do SessionEnd também acorda, e apaga o Tchau!", () => {
     send("SessionEnd");
     expect(machine.current().message).toBe("Tchau!");
     expect(machine.wake()).toMatchObject({ state: "ocioso", message: null });
@@ -447,15 +562,13 @@ describe("minutos até dormir configuráveis", () => {
     advance(MINUTE - 1);
     expect(machine.tick()).toBeNull();
     advance(1);
-    expect(machine.tick()).toMatchObject({ state: "sonolento" });
-    advance(DROWSY);
     expect(machine.tick()).toMatchObject({ state: "dormindo" });
   });
 
   it("aumentar o tempo adia o sono que já estava a caminho", () => {
     send("SessionStart");
     advance(SLEEP);
-    expect(machine.tick()).toMatchObject({ state: "sonolento" });
+    expect(machine.tick()).toMatchObject({ state: "dormindo" });
     machine.setSleepMinutes(30);
     expect(machine.tick()).toMatchObject({ state: "ocioso" });
   });

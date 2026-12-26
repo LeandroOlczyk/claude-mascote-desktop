@@ -39,6 +39,7 @@ const MAX_SESSION_ID: usize = 64;
 const MAX_EVENT: usize = 40;
 const MAX_TOOL_NAME: usize = 64;
 const MAX_NOTIFICATION_TYPE: usize = 40;
+const MAX_TRIGGER: usize = 40;
 const MAX_DETAIL: usize = 120;
 const MAX_PROJECT: usize = 120;
 
@@ -60,6 +61,8 @@ pub struct PetEvent {
     pub tool_name: Option<String>,
     pub detail: Option<String>,
     pub notification_type: Option<String>,
+    /// O que causou a compactação da memória ("manual" ou "auto"), só no PreCompact.
+    pub trigger: Option<String>,
     /// Nome da pasta do projeto (último trecho do `cwd`), para achar a janela que espera.
     pub project: Option<String>,
     pub received_at: u64,
@@ -317,6 +320,7 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
         session_id: payload.session_id.0.unwrap_or_default(),
         tool_name: payload.tool_name.0,
         notification_type: payload.notification_type.0,
+        trigger: payload.trigger.0,
         detail,
         project,
         event,
@@ -333,6 +337,7 @@ struct HookPayload {
     session_id: Text<MAX_SESSION_ID>,
     tool_name: Text<MAX_TOOL_NAME>,
     notification_type: Text<MAX_NOTIFICATION_TYPE>,
+    trigger: Text<MAX_TRIGGER>,
     cwd: PathText<MAX_PROJECT>,
     error: Text<MAX_DETAIL>,
     message: Text<MAX_DETAIL>,
@@ -1135,6 +1140,16 @@ mod tests {
             .map(|port| port_in_use_message(port).chars().count())
             .max();
         assert_eq!(longest, Some(110));
+    }
+
+    #[test]
+    fn compaction_trigger_goes_to_the_frontend() {
+        let e = parse(r#"{"hook_event_name":"PreCompact","trigger":"manual"}"#).unwrap();
+        assert_eq!(e.trigger.as_deref(), Some("manual"));
+        assert_eq!(
+            parse(r#"{"hook_event_name":"Stop"}"#).unwrap().trigger,
+            None
+        );
     }
 
     #[test]

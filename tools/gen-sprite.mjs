@@ -241,15 +241,15 @@ const ANIMACOES_CORPO = [
       corpo(160, { bracoD: 'meio' }),
     ],
   },
+  // Pensando: mesmo notebook, digitando mais devagar e olhando para cima de vez em quando.
   {
     tag: 'think',
     quadros: [
-      corpo(600, { olhar: [1, -1] }),
-      corpo(600, { olhar: [1, -1], bracoD: 'meio' }),
-      corpo(600, { olhar: [1, -1], bracoD: 'coca1' }),
-      corpo(600, { olhar: [1, -1], bracoD: 'coca2' }),
-      corpo(600, { olhar: [-1, -1], bracoD: 'meio' }),
-      corpo(110, { olhos: 'piscando' }),
+      corpo(700, { olhar: [0, 1], bracoE: ['baixo', 0, 1] }),
+      corpo(700, { olhar: [0, 1], bracoD: ['baixo', 0, 1] }),
+      corpo(900, { olhar: [1, -1] }),
+      corpo(110, { olhar: [1, -1], olhos: 'piscando' }),
+      corpo(900, { olhar: [1, -1] }),
     ],
   },
   { tag: 'work', quadros: digitando({ olhar: [0, 1] }) },
@@ -273,15 +273,7 @@ const ANIMACOES_CORPO = [
       corpo(110, { olhos: 'piscando', bracoD: 'meio' }),
     ],
   },
-  {
-    tag: 'helpers',
-    quadros: [
-      corpo(450, { bracoE: 'meio' }),
-      corpo(450, { bracoD: 'meio' }),
-      corpo(450, { bracoE: 'meio' }),
-      corpo(110, { olhos: 'piscando', bracoD: 'meio' }),
-    ],
-  },
+  { tag: 'helpers', quadros: digitando({ olhar: [0, 1] }) },
   {
     tag: 'compact',
     quadros: [
@@ -346,17 +338,6 @@ const ANIMACOES_CORPO = [
       corpo(120, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 2, inclinacao: -2 }),
       corpo(200, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 1, inclinacao: -1 }),
       corpo(500, ESPANTO),
-    ],
-  },
-  {
-    tag: 'drowsy',
-    quadros: [
-      corpo(800, { olhos: 'semicerrado', achatar: 1 }),
-      corpo(300, { olhos: 'semicerrado', achatar: 1, ...BRACOS_DOBRADOS }),
-      corpo(600, { olhos: 'fechado', achatar: -1, ...BRACOS_NO_AR }),
-      corpo(700, { olhos: 'semicerrado', achatar: 1 }),
-      corpo(500, { olhos: 'fechado', achatar: 2, inclinacao: 1 }),
-      corpo(150),
     ],
   },
   {
@@ -496,48 +477,6 @@ function desenharNuvem(c, passo) {
   }
 }
 
-// Engrenagem: `dentes` dentes regulares em volta de um corpo redondo, com furo no meio. Cada pixel é amostrado
-// em 4×4 pontos e só entra se mais da metade estiver dentro, o que deixa as bordas limpas. A luz vem do canto
-// superior esquerdo: o lado de baixo à direita usa o cinza médio.
-const AMOSTRAS = 4;
-
-function dentroDaEngrenagem(raio, angulo, { dentes, raioCorpo, raioPonta, fase }) {
-  const passoDente = 360 / dentes;
-  const noDente = (((angulo - fase) % passoDente) + passoDente) % passoDente < passoDente / 2;
-  return raio <= raioCorpo || (raio <= raioPonta && noDente);
-}
-
-function desenharEngrenagem(c, [cx, cy], engrenagem) {
-  for (let y = 0; y < c.h; y++) {
-    for (let x = 0; x < c.w; x++) {
-      let corpo = 0;
-      let furo = 0;
-      for (let i = 0; i < AMOSTRAS * AMOSTRAS; i++) {
-        const [dx, dy] = [x + ((i % AMOSTRAS) + 0.5) / AMOSTRAS - cx, y + (Math.floor(i / AMOSTRAS) + 0.5) / AMOSTRAS - cy];
-        const raio = Math.hypot(dx, dy);
-        const angulo = (Math.atan2(dy, dx) * 180) / Math.PI;
-        if (dentroDaEngrenagem(raio, angulo, engrenagem)) corpo++;
-        if (raio <= engrenagem.raioFuro) furo++;
-      }
-      const metade = (AMOSTRAS * AMOSTRAS) / 2;
-      if (furo > metade) pixel(c, x, y, CONTORNO);
-      else if (corpo > metade) pixel(c, x, y, x + 0.5 - cx + (y + 0.5 - cy) > 1.5 ? CINZA : CINZA_CLARO);
-    }
-  }
-}
-
-// Engrenagens 24×16, lado a lado e encaixadas: a maior (11×11, 8 dentes) gira num sentido e a menor
-// (7×7, 6 dentes) no outro. Em 4 quadros cada uma anda 1 dente, então o ciclo fecha sem salto.
-const GRANDE = { centro: [6.5, 9.5], dentes: 8, raioCorpo: 4, raioPonta: 5.5, raioFuro: 1.6, fase: 33.5, passo: 11.25 };
-const PEQUENA = { centro: [15.2, 6], dentes: 6, raioCorpo: 2.8, raioPonta: 3.8, raioFuro: 1.1, fase: 22.3, passo: -15 };
-
-function desenharEngrenagens(c, passo) {
-  for (const { centro, passo: giro, fase, ...forma } of [GRANDE, PEQUENA]) {
-    desenharEngrenagem(c, centro, { ...forma, fase: fase + passo * giro });
-  }
-  contornar(c);
-}
-
 // Notebook 24×13 de frente, com a tela virada para quem olha; `desenharTela` preenche a tela de 16×7 em (4, 2).
 const TELA = { x: 4, y: 2, w: 16, h: 7 };
 
@@ -639,8 +578,6 @@ const OBJETOS = [
   objeto('confete', 24, 24, [150, 150, 150, 150], desenharConfete),
   objeto('fumaca', 24, 16, [500, 120, 150, 180, 300], desenharFumaca),
   objeto('nuvem', 24, 18, [200, 200, 200, 200], desenharNuvem),
-  objeto('engrenagens', 24, 16, [450, 450, 450, 450], desenharEngrenagens),
-  objeto('engrenagens_lento', 24, 16, [800, 800, 800, 800], desenharEngrenagens),
   objeto('terminal', 24, 13, [450, 450, 450, 450, 450, 450], desenharTerminal),
   objeto('editor', 24, 13, [450, 450, 450, 450, 450, 450], desenharEditor),
   objeto('lupa', 20, 20, [450, 450, 450, 450], desenharLupa),
@@ -654,16 +591,15 @@ const OBJETOS = [
 // O notebook fica em frente ao corpo, no chão, centrado: cobre a barriga e as pernas, nunca os olhos.
 const NOTEBOOK_DESLOCAMENTO = [-14, 13];
 const OBJETOS_POR_ANIMACAO = {
-  trabalhando: [{ tag: 'engrenagens', ponto: 'cabeca', deslocamento: [0, -2] }],
-  pensando: [{ tag: 'engrenagens_lento', ponto: 'cabeca', deslocamento: [0, -2] }],
-  ajudantes: [{ tag: 'engrenagens', ponto: 'cabeca', deslocamento: [0, -2] }],
+  trabalhando: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
+  pensando: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
+  ajudantes: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
   martelando: [{ tag: 'terminal', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
   escrevendo: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
   investigando: [{ tag: 'lupa', ponto: 'mao', deslocamento: [0, 0] }],
   internet: [{ tag: 'antena', ponto: 'cabeca', deslocamento: [0, 0] }],
   organizando: [{ tag: 'papeis', ponto: 'mao', deslocamento: [3, 3] }],
   alerta: [{ tag: 'lampada', ponto: 'cabeca', deslocamento: [0, -7] }],
-  sonolento: [{ tag: 'zzz', ponto: 'cabeca', deslocamento: [9, -4] }],
   dormindo: [{ tag: 'zzz', ponto: 'cabeca', deslocamento: [9, 10] }],
   feliz: [{ tag: 'confete', ponto: 'cabeca', deslocamento: [0, 6] }],
   tropeco: [{ tag: 'fumaca', ponto: 'cabeca', deslocamento: [0, 20] }],
@@ -857,7 +793,6 @@ const SKIN = {
     tropeco: 'stumble',
     erro: 'error',
     susto: 'startle',
-    sonolento: 'drowsy',
     dormindo: 'sleep',
     espreguicar: 'stretch',
     tchau: 'bye',

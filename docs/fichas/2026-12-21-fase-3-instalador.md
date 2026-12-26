@@ -65,7 +65,7 @@ setup de 3,06 MiB. Exe sem VCRUNTIME/MSVCP (só api-ms-win-crt-*, do Windows 10/
 - O Defender pode voltar a alertar (exe sem assinatura): não houve alerta no 2º teste, mas falta testar o "Sim" da pergunta,
   que grava a entrada Run, e o outro PC. Se voltar: enviar à Microsoft como falso positivo ou assinar o app.
 - Não testados: telas do instalador e o aviso de falha dos hooks (CA-2, só por leitura).
-- Workflow nunca rodou: o repositório no GitHub ainda não existe (criar e enviar só com o OK do dono).
+- Workflow: repositório privado enviado em 26/12 com a tag `v0.1.0`; falta conferir o resultado no GitHub Actions.
 - [baixo] No modo passivo (/P) o aviso de falha dos hooks vai só para o log do instalador (hoje nenhum fluxo usa /P).
 - [baixo] O "Desativar" dos aplicativos de inicialização do Windows (StartupApproved) não desmarca o item (documentado).
 

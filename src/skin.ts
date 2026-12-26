@@ -25,7 +25,6 @@ const FALLBACK: Readonly<Partial<Record<AnimName, AnimName>>> = {
   erro: "alerta",
   susto: "alerta",
   pendurado: "susto",
-  sonolento: "dormindo",
   acenar: "feliz",
   tchau: "feliz",
   espreguicar: "ocioso",
@@ -56,7 +55,7 @@ export type Direction = "forward" | "reverse" | "pingpong";
 /** Quadros por tag do Aseprite, já na ordem de reprodução. */
 export type Animations = ReadonlyMap<string, readonly SheetFrame[]>;
 
-/** Objetos compartilhados (`skins/_comum`): engrenagens, notebook, lâmpada, Zzz... */
+/** Objetos compartilhados (`skins/_comum`): notebook, lâmpada, Zzz... */
 export interface ParsedCommon {
   animations: Animations;
   table: OverlayTable;

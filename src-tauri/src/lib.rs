@@ -18,6 +18,7 @@ pub mod hooks_installer;
 mod placement;
 mod pointer;
 mod server;
+mod single_instance;
 mod skins;
 mod state;
 mod tray;
@@ -169,7 +170,19 @@ pub fn run() {
             std::process::exit(code);
         }
     }
-    run_app();
+    match single_instance::acquire() {
+        Ok(single_instance::Launch::AlreadyRunning) => {
+            log_info!("app", "já havia um ClaudePet aberto; este fechou");
+        }
+        Ok(single_instance::Launch::First(instance)) => run_app(Some(instance)),
+        Err(error) => {
+            log_error!(
+                "app",
+                "não consegui conferir se já havia um ClaudePet aberto: {error}"
+            );
+            run_app(None);
+        }
+    }
 }
 
 /// O release usa `windows_subsystem = "windows"` (sem console); anexa ao terminal de quem chamou
@@ -182,7 +195,7 @@ fn attach_parent_console() {
     }
 }
 
-fn run_app() {
+fn run_app(instance: Option<single_instance::Instance>) {
     let result = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             server_status,
@@ -194,7 +207,19 @@ fn run_app() {
             focus_waiting_window,
             set_content_size
         ])
-        .setup(|app| setup(app.handle()))
+        .setup(move |app| {
+            setup(app.handle())?;
+            if let Some(instance) = instance {
+                let handle = app.handle().clone();
+                instance.listen(move || {
+                    let app = handle.clone();
+                    if let Err(error) = handle.run_on_main_thread(move || tray::show(&app)) {
+                        log_error!("app", "não consegui mostrar o mascote: {error}");
+                    }
+                })?;
+            }
+            Ok(())
+        })
         .run(tauri::generate_context!());
     if let Err(err) = result {
         log_error!("app", "Erro ao iniciar o ClaudePet: {err}");

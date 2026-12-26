@@ -27,7 +27,6 @@ const TAGS_ESPERADAS = {
   tropeco: 'stumble',
   erro: 'error',
   susto: 'startle',
-  sonolento: 'drowsy',
   dormindo: 'sleep',
   espreguicar: 'stretch',
   tchau: 'bye',
@@ -105,9 +104,8 @@ describe('skins/_comum', () => {
     for (const logica of Object.keys(objetos)) assert.ok(logica in TAGS_ESPERADAS, `animação desconhecida: ${logica}`);
   });
 
-  test('trabalho usa engrenagens e o Bash usa o terminal', () => {
-    assert.equal(objetos.trabalhando[0].tag, 'engrenagens');
-    assert.equal(objetos.ajudantes[0].tag, 'engrenagens');
+  test('trabalho usa o notebook: editor em geral e terminal no Bash', () => {
+    for (const anim of ['trabalhando', 'pensando', 'ajudantes']) assert.equal(objetos[anim][0].tag, 'editor');
     assert.equal(objetos.martelando[0].tag, 'terminal');
     assert.equal(objetos.escrevendo[0].tag, 'editor');
   });
@@ -135,8 +133,8 @@ describe('skins/_comum', () => {
     });
   }
 
-  test('os 13 objetos existem e todos são usados (nada sobrando em _comum)', () => {
-    const esperados = ['lampada', 'zzz', 'confete', 'fumaca', 'nuvem', 'engrenagens', 'engrenagens_lento', 'terminal', 'editor', 'lupa', 'antena', 'papeis', 'exclamacao'];
+  test('os 11 objetos existem e todos são usados (nada sobrando em _comum)', () => {
+    const esperados = ['lampada', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'lupa', 'antena', 'papeis', 'exclamacao'];
     const nomes = sheet.meta.frameTags.map((t) => t.name);
     assert.deepEqual([...nomes].sort(), [...esperados].sort());
     const usados = new Set(Object.values(objetos).flatMap((lista) => lista.map((o) => o.tag)));

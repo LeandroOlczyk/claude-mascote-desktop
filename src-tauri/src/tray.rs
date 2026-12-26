@@ -464,6 +464,15 @@ fn reposition_to(app: &AppHandle, corner: Corner) {
 }
 
 fn toggle_visibility(app: &AppHandle) {
+    set_user_hidden(app, |hidden| !hidden);
+}
+
+/// Traz o mascote de volta se o usuário o tinha ocultado (ele abriu o ClaudePet de novo).
+pub fn show(app: &AppHandle) {
+    set_user_hidden(app, |_| false);
+}
+
+fn set_user_hidden(app: &AppHandle, change: impl FnOnce(bool) -> bool) {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
         return;
     };
@@ -471,7 +480,7 @@ fn toggle_visibility(app: &AppHandle) {
     let hwnd = state.hwnd;
     state.update_visibility(
         |flags| {
-            flags.user_hidden = !flags.user_hidden;
+            flags.user_hidden = change(flags.user_hidden);
             if !flags.user_hidden {
                 // Reavalia a tela cheia antes de mostrar: "Mostrar" não põe o mascote sobre o jogo.
                 flags.hidden_by_fullscreen = watcher::fullscreen_now(hwnd);

@@ -42,7 +42,7 @@ pub const MIN_PORT: u16 = 1024;
 pub const DEFAULT_CHARACTER: &str = "claude";
 /// Tamanhos oferecidos no menu (multiplicam os pixels da arte).
 pub const SCALES: [u8; 3] = [2, 3, 4];
-/// Faixa aceita de minutos sem eventos até o mascote ficar sonolento.
+/// Faixa aceita de minutos sem eventos até o mascote dormir.
 pub const SLEEP_MINUTES: std::ops::RangeInclusive<u8> = 1..=30;
 
 /// Uma gravação por vez: a thread do arrasto e o menu da bandeja podem salvar juntos, e cada um

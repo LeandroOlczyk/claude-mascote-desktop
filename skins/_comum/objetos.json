@@ -1,31 +1,31 @@
 {
   "trabalhando": [
     {
-      "tag": "engrenagens",
-      "ponto": "cabeca",
+      "tag": "editor",
+      "ponto": "mao",
       "deslocamento": [
-        0,
-        -2
+        -14,
+        13
       ]
     }
   ],
   "pensando": [
     {
-      "tag": "engrenagens_lento",
-      "ponto": "cabeca",
+      "tag": "editor",
+      "ponto": "mao",
       "deslocamento": [
-        0,
-        -2
+        -14,
+        13
       ]
     }
   ],
   "ajudantes": [
     {
-      "tag": "engrenagens",
-      "ponto": "cabeca",
+      "tag": "editor",
+      "ponto": "mao",
       "deslocamento": [
-        0,
-        -2
+        -14,
+        13
       ]
     }
   ],
@@ -86,16 +86,6 @@
       "deslocamento": [
         0,
         -7
-      ]
-    }
-  ],
-  "sonolento": [
-    {
-      "tag": "zzz",
-      "ponto": "cabeca",
-      "deslocamento": [
-        9,
-        -4
       ]
     }
   ],

@@ -114,7 +114,7 @@ export class PetController {
     if (output !== null) this.present(output, output.intro, bubbleForClick(output.message ?? NOTHING_YET_MESSAGE, this.prefs));
   }
 
-  /** Duplo clique: acorda o mascote que dorme ou está sonolento. */
+  /** Duplo clique: acorda o mascote que dorme. */
   doubleClick(): void {
     if (this.tour.running) return;
     const output = this.machine.wake();

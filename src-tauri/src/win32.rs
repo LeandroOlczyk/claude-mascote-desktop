@@ -7,8 +7,9 @@ use std::io;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, ERROR_UNSUPPORTED_TYPE,
-    FALSE, HWND, LPARAM, LRESULT, POINT, RECT, SYSTEMTIME, TRUE, WIN32_ERROR, WPARAM,
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA,
+    ERROR_SUCCESS, ERROR_UNSUPPORTED_TYPE, FALSE, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT,
+    SYSTEMTIME, TRUE, WAIT_OBJECT_0, WIN32_ERROR, WPARAM,
 };
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -20,8 +21,8 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 use windows_sys::Win32::System::Threading::{
-    AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
-    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    AttachThreadInput, CreateEventW, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    SetEvent, WaitForSingleObject, INFINITE, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
@@ -340,6 +341,51 @@ pub fn ask_yes_no(title: &str, text: &str) -> bool {
         )
     };
     answer == IDYES
+}
+
+/// Sinal com nome, visto por todos os processos do usuário nesta sessão do Windows. Existe enquanto
+/// algum processo o tiver aberto.
+pub struct NamedSignal(isize);
+
+impl NamedSignal {
+    /// Abre o sinal. O segundo valor diz se ele já existia (outro processo o criou).
+    pub fn open(name: &str) -> io::Result<(Self, bool)> {
+        let name = wide(name);
+        // SAFETY: `name` termina em zero e vive até a chamada voltar; atributos nulos são aceitos.
+        // GetLastError vem logo depois, sem outra chamada no meio.
+        let (handle, error) = unsafe {
+            let handle = CreateEventW(std::ptr::null(), FALSE, FALSE, name.as_ptr());
+            (handle, GetLastError())
+        };
+        if handle.is_null() {
+            return Err(io::Error::from_raw_os_error(error as i32));
+        }
+        Ok((Self(handle as isize), error == ERROR_ALREADY_EXISTS))
+    }
+
+    pub fn notify(&self) -> io::Result<()> {
+        // SAFETY: o identificador vale enquanto `self` existir.
+        match unsafe { SetEvent(self.0 as HANDLE) } {
+            FALSE => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Espera o próximo aviso, sem prazo.
+    pub fn wait(&self) -> io::Result<()> {
+        // SAFETY: o identificador vale enquanto `self` existir.
+        match unsafe { WaitForSingleObject(self.0 as HANDLE, INFINITE) } {
+            WAIT_OBJECT_0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+impl Drop for NamedSignal {
+    fn drop(&mut self) {
+        // SAFETY: o identificador foi aberto em `open` e só é fechado aqui.
+        unsafe { CloseHandle(self.0 as HANDLE) };
+    }
 }
 
 /// Texto UTF-16 terminado em zero, para as APIs `...W`.

@@ -172,7 +172,6 @@ describe("resolveTag", () => {
     ["tropeco", "t-alerta"],
     ["erro", "t-alerta"],
     ["susto", "t-alerta"],
-    ["sonolento", "t-dorm"],
     ["acenar", "t-feliz"],
     ["tchau", "t-feliz"],
     ["espreguicar", "t-ocioso"],

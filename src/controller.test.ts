@@ -7,7 +7,6 @@ import type { Scheduler } from "./sprite";
 import { type AnimName, ANIM_CATALOG, type ClaudeEvent, PetMachine } from "./stateMachine";
 
 const SLEEP = 5 * 60_000;
-const DROWSY = 60_000;
 
 class FakeScheduler implements Scheduler {
   private next = 1;
@@ -206,15 +205,11 @@ describe("clique", () => {
     expect(lastBubble()?.message).toBe(NOTHING_YET_MESSAGE);
   });
 
-  it("dormindo ou sonolento o clique não pula: o balão explica que só o duplo clique acorda", () => {
+  it("dormindo o clique não pula: o balão explica que só o duplo clique acorda", () => {
     clock += SLEEP;
     pet.tick();
     calls.length = 0;
     bubbles.length = 0;
-    pet.click();
-    clock += DROWSY;
-    pet.tick();
-    calls.length = 0;
     pet.click();
     expect(calls).toEqual([]);
     expect(bubbles.map((shown) => shown.message)).toContain(SLEEPING_HINT);
@@ -285,7 +280,7 @@ describe("clique", () => {
 
 describe("duplo clique", () => {
   it("dormindo: espreguiça e volta a ocioso", () => {
-    clock += SLEEP + DROWSY;
+    clock += SLEEP;
     pet.tick();
     calls.length = 0;
     pet.doubleClick();
@@ -356,7 +351,7 @@ describe("minutos até dormir", () => {
     calls.length = 0;
     clock += 60_000;
     pet.setSleepMinutes(1);
-    expect(calls).toEqual(["play:sonolento"]);
+    expect(calls).toEqual(["play:dormindo"]);
   });
 });
 
@@ -372,7 +367,7 @@ describe("Ver todas as animações", () => {
     clock += WORK_BUBBLE_GAP_MS;
     expect(played()).toEqual(ANIM_CATALOG.map((anim) => `play:${anim}`));
     expect(bubbles[0]?.message).toBe("ocioso (tag_ocioso)");
-    expect(bubbles[22]?.message).toBe("pulo (tag_pulo)");
+    expect(bubbles[ANIM_CATALOG.length - 1]?.message).toBe("pulo (tag_pulo)");
     scheduler.fire();
     expect(calls[calls.length - 1]).toBe("play:martelando");
     expect(lastBubble()?.message).toBe("Rodando ls");

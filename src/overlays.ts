@@ -1,4 +1,4 @@
-// Objetos compartilhados (skins/_comum): engrenagens, notebook, lâmpada, Zzz... e os ajudantes.
+// Objetos compartilhados (skins/_comum): notebook, lâmpada, Zzz... e os ajudantes.
 // Tudo aqui é cálculo puro: quais objetos entram em cada animação e onde ficam.
 //
 // Sistema de coordenadas: pixels da skin (antes da escala), com a origem no canto

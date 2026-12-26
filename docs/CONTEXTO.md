@@ -29,7 +29,7 @@ Fases: 0 protótipo, 1 integração, 2 arte e vida (catálogo, objetos, skins, c
 - `src-tauri/src/` — `lib.rs` (CLI, comandos `#[tauri::command]`, partida), `config.rs`, `skins.rs`, `server.rs`, `hooks_installer.rs`, `tray.rs` (menu único
   da bandeja e do botão direito), `pointer.rs` (amostragem do cursor, click-through, arrasto), `focus.rs` (achar/trazer a janela que espera),
   `watcher.rs` (tela cheia e monitores), `window_pos.rs` (cálculo puro de posição), `placement.rs` (cálculo → janela), `state.rs`, `win32.rs` (todo o `unsafe`),
-  `app_log.rs` (`log_error!`/`log_info!`), `autostart.rs` (entrada Run), `backups.rs` (poda dos backups do settings.json).
+  `app_log.rs` (`log_error!`/`log_info!`), `single_instance.rs`, `autostart.rs` (entrada Run), `backups.rs` (poda dos backups do settings.json).
 - `src-tauri/windows/hooks.nsh` — ganchos do instalador NSIS (`bundle.windows.nsis.installerHooks`).
 - `skins/` — `claude/` (skin.json, sheet.json, sheet.png), `_comum/` (objetos: sheet + `objetos.json`), `LEIAME.md` (como fazer uma skin). Empacotada como recurso.
 - `tools/` — `gen-sprite.mjs`, `skin-claude.test.mjs`, `send-event.ps1`.
@@ -40,19 +40,23 @@ Fases: 0 protótipo, 1 integração, 2 arte e vida (catálogo, objetos, skins, c
   `posicao` ({x,y} físicos ou null), `minutosParaDormir` (1–30, 5), `balao` (true), `naoPerturbe` (false). Valor inválido → padrão daquela chave.
 - Comandos: `server_status`, `get_settings`, `load_skin({nome})` → `{nome, manifesto, atlas, imagem: data URL, comum|null}`, `set_click_through({ignore})`,
   `start_drag({grabX, grabY})` (ponto de pega, lógico), `open_menu`, `focus_waiting_window({project})` → bool, `set_content_size({width,height})` (lógicos, 96–640).
-- Eventos: `claude-event` `{sessionId, event, toolName, detail, notificationType, project, receivedAt}` (project = última pasta do cwd), `server-error {message}`,
+- Eventos: `claude-event` `{sessionId, event, toolName, detail, notificationType, trigger, project, receivedAt}` (project = última pasta do cwd; trigger = "manual"|"auto" no PreCompact), `server-error {message}`,
   `settings-changed` (Settings), `pointer {x, y, near}` (≤20/s, só com o cursor a ≤400 px), `drag {dragging}`, `menu-action {action:"catalogo"}`,
   `hooks-reinstalled {ok, message}`.
 - Hooks gerados (Git Bash): `curl -s -m 1 --noproxy '*' -X POST -H "Content-Type: application/json" -H "X-ClaudePet: 1" --data-binary @- http://127.0.0.1:<porta>/event || true`,
   `"async": true`, `"timeout": 5`; variante PowerShell sem proxy. O texto `X-ClaudePet` no comando marca as entradas do mascote.
 - Skins: raízes `%APPDATA%\ClaudePet\skins\<nome>` (vence) e recursos do app (em debug, `skins/` do repositório). Nome `^[a-z0-9][a-z0-9_-]{0,39}$`;
   `_` reservado; links/junções recusados; JSON ≤ 1 MB, PNG ≤ 8 MB. skin.json: `{nome, quadro, escala, fps, cabeca, mao, tags:{<animação lógica>: <tag>}}`.
-  Obrigatórias: ocioso, trabalhando, alerta, dormindo, feliz; as outras caem num fallback (`skin.ts`, `skins/LEIAME.md`). Catálogo: 23 animações lógicas.
+  Obrigatórias: ocioso, trabalhando, alerta, dormindo, feliz; as outras caem num fallback (`skin.ts`, `skins/LEIAME.md`). Catálogo: 22 animações lógicas.
 - Objetos (`_comum/objetos.json`): `{ <animação lógica>: [{tag, ponto: "cabeca"|"mao", deslocamento:[dx,dy]}] }`; âncora = centro da base do quadro do objeto.
 
 ## Padrões e decisões
 - TypeScript `strict`; texto do Claude Code só por `textContent`. Tudo que vem do Rust é validado (`contracts.ts`). Máquina de estados com relógio injetado.
-- Prioridade: lampada > erro > trabalhando > pensando > comemorando > ocioso > sonolento > dormindo. Eventos e campos desconhecidos são ignorados.
+- Prioridade: lampada > erro > trabalhando > pensando > comemorando > ocioso > dormindo. Eventos e campos desconhecidos são ignorados.
+  Trabalho sem eventos só expira em 15 min (`staleWorkMs`; não depende dos minutos até dormir). Os hooks são assíncronos: eventos que fecham algo
+  (PostToolUse, PostToolUseFailure, PermissionDenied, SubagentStop) até 3 s depois do fim do turno são atrasados e não reativam o trabalho; depois
+  disso, reativam (menos o SubagentStop). Compactar no meio do trabalho volta a "pensando"; `/compact` ou compactação com o Claude parado, a ocioso.
+- Uma instância por usuário (`single_instance.rs`, evento nomeado do Windows; nome próprio em debug): abrir de novo só traz de volta o mascote oculto.
 - Foco: `"focusable": false` (WS_EX_NOACTIVATE) + subclasse que responde `MA_NOACTIVATE` a `WM_MOUSEACTIVATE`. Só o clique na lâmpada muda o primeiro
   plano (traz o terminal); o menu do botão direito ativa a janela e devolve o primeiro plano ao fechar.
 - Clique atravessa tudo, exceto os pixels não transparentes do corpo: o Rust amostra o cursor (20 Hz) e o frontend decide pela máscara alfa.

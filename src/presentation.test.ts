@@ -47,7 +47,7 @@ describe("bubbleFor", () => {
 
   it("pensando também é de trabalho; comemorando, ocioso e erro não são limitados", () => {
     expect(bubbleFor(out({ state: "pensando", anim: "pensando" }), ON)).toMatchObject({ ttlMs: WORK_BUBBLE_MS, throttled: true });
-    for (const state of ["comemorando", "ocioso", "erro", "lampada", "sonolento"] as const) {
+    for (const state of ["comemorando", "ocioso", "erro", "lampada", "dormindo"] as const) {
       const plan = bubbleFor(out({ state, anim: "ocioso" }), ON);
       expect(plan.throttled).toBe(false);
       expect(plan.ttlMs).toBeUndefined();
@@ -131,7 +131,7 @@ describe("displayAnim", () => {
   it("olhar só vale em ocioso", () => {
     expect(displayAnim(idle, "olhar_direita", false)).toBe("olhar_direita");
     expect(displayAnim(out(), "olhar_direita", false)).toBe("martelando");
-    expect(displayAnim(out({ state: "sonolento", anim: "sonolento" }), "olhar_esquerda", false)).toBe("sonolento");
+    expect(displayAnim(out({ state: "dormindo", anim: "dormindo" }), "olhar_esquerda", false)).toBe("dormindo");
   });
 
   it("ocioso sem olhar continua ocioso", () => {

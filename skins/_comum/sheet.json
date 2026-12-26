@@ -463,186 +463,10 @@
       "duration": 200
     },
     {
-      "filename": "engrenagens_0",
-      "frame": {
-        "x": 0,
-        "y": 96,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 450
-    },
-    {
-      "filename": "engrenagens_1",
-      "frame": {
-        "x": 24,
-        "y": 96,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 450
-    },
-    {
-      "filename": "engrenagens_2",
-      "frame": {
-        "x": 48,
-        "y": 96,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 450
-    },
-    {
-      "filename": "engrenagens_3",
-      "frame": {
-        "x": 72,
-        "y": 96,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 450
-    },
-    {
-      "filename": "engrenagens_lento_0",
-      "frame": {
-        "x": 0,
-        "y": 112,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 800
-    },
-    {
-      "filename": "engrenagens_lento_1",
-      "frame": {
-        "x": 24,
-        "y": 112,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 800
-    },
-    {
-      "filename": "engrenagens_lento_2",
-      "frame": {
-        "x": 48,
-        "y": 112,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 800
-    },
-    {
-      "filename": "engrenagens_lento_3",
-      "frame": {
-        "x": 72,
-        "y": 112,
-        "w": 24,
-        "h": 16
-      },
-      "rotated": false,
-      "trimmed": false,
-      "spriteSourceSize": {
-        "x": 0,
-        "y": 0,
-        "w": 24,
-        "h": 16
-      },
-      "sourceSize": {
-        "w": 24,
-        "h": 16
-      },
-      "duration": 800
-    },
-    {
       "filename": "terminal_0",
       "frame": {
         "x": 0,
-        "y": 128,
+        "y": 96,
         "w": 24,
         "h": 13
       },
@@ -664,7 +488,7 @@
       "filename": "terminal_1",
       "frame": {
         "x": 24,
-        "y": 128,
+        "y": 96,
         "w": 24,
         "h": 13
       },
@@ -686,7 +510,7 @@
       "filename": "terminal_2",
       "frame": {
         "x": 48,
-        "y": 128,
+        "y": 96,
         "w": 24,
         "h": 13
       },
@@ -708,7 +532,7 @@
       "filename": "terminal_3",
       "frame": {
         "x": 72,
-        "y": 128,
+        "y": 96,
         "w": 24,
         "h": 13
       },
@@ -730,7 +554,7 @@
       "filename": "terminal_4",
       "frame": {
         "x": 96,
-        "y": 128,
+        "y": 96,
         "w": 24,
         "h": 13
       },
@@ -752,7 +576,7 @@
       "filename": "terminal_5",
       "frame": {
         "x": 120,
-        "y": 128,
+        "y": 96,
         "w": 24,
         "h": 13
       },
@@ -774,7 +598,7 @@
       "filename": "editor_0",
       "frame": {
         "x": 0,
-        "y": 141,
+        "y": 109,
         "w": 24,
         "h": 13
       },
@@ -796,7 +620,7 @@
       "filename": "editor_1",
       "frame": {
         "x": 24,
-        "y": 141,
+        "y": 109,
         "w": 24,
         "h": 13
       },
@@ -818,7 +642,7 @@
       "filename": "editor_2",
       "frame": {
         "x": 48,
-        "y": 141,
+        "y": 109,
         "w": 24,
         "h": 13
       },
@@ -840,7 +664,7 @@
       "filename": "editor_3",
       "frame": {
         "x": 72,
-        "y": 141,
+        "y": 109,
         "w": 24,
         "h": 13
       },
@@ -862,7 +686,7 @@
       "filename": "editor_4",
       "frame": {
         "x": 96,
-        "y": 141,
+        "y": 109,
         "w": 24,
         "h": 13
       },
@@ -884,7 +708,7 @@
       "filename": "editor_5",
       "frame": {
         "x": 120,
-        "y": 141,
+        "y": 109,
         "w": 24,
         "h": 13
       },
@@ -906,7 +730,7 @@
       "filename": "lupa_0",
       "frame": {
         "x": 0,
-        "y": 154,
+        "y": 122,
         "w": 20,
         "h": 20
       },
@@ -928,7 +752,7 @@
       "filename": "lupa_1",
       "frame": {
         "x": 20,
-        "y": 154,
+        "y": 122,
         "w": 20,
         "h": 20
       },
@@ -950,7 +774,7 @@
       "filename": "lupa_2",
       "frame": {
         "x": 40,
-        "y": 154,
+        "y": 122,
         "w": 20,
         "h": 20
       },
@@ -972,7 +796,7 @@
       "filename": "lupa_3",
       "frame": {
         "x": 60,
-        "y": 154,
+        "y": 122,
         "w": 20,
         "h": 20
       },
@@ -994,7 +818,7 @@
       "filename": "antena_0",
       "frame": {
         "x": 0,
-        "y": 174,
+        "y": 142,
         "w": 16,
         "h": 20
       },
@@ -1016,7 +840,7 @@
       "filename": "antena_1",
       "frame": {
         "x": 16,
-        "y": 174,
+        "y": 142,
         "w": 16,
         "h": 20
       },
@@ -1038,7 +862,7 @@
       "filename": "antena_2",
       "frame": {
         "x": 32,
-        "y": 174,
+        "y": 142,
         "w": 16,
         "h": 20
       },
@@ -1060,7 +884,7 @@
       "filename": "antena_3",
       "frame": {
         "x": 48,
-        "y": 174,
+        "y": 142,
         "w": 16,
         "h": 20
       },
@@ -1082,7 +906,7 @@
       "filename": "papeis_0",
       "frame": {
         "x": 0,
-        "y": 194,
+        "y": 162,
         "w": 20,
         "h": 16
       },
@@ -1104,7 +928,7 @@
       "filename": "papeis_1",
       "frame": {
         "x": 20,
-        "y": 194,
+        "y": 162,
         "w": 20,
         "h": 16
       },
@@ -1126,7 +950,7 @@
       "filename": "papeis_2",
       "frame": {
         "x": 40,
-        "y": 194,
+        "y": 162,
         "w": 20,
         "h": 16
       },
@@ -1148,7 +972,7 @@
       "filename": "papeis_3",
       "frame": {
         "x": 60,
-        "y": 194,
+        "y": 162,
         "w": 20,
         "h": 16
       },
@@ -1170,7 +994,7 @@
       "filename": "exclamacao_0",
       "frame": {
         "x": 0,
-        "y": 210,
+        "y": 178,
         "w": 12,
         "h": 16
       },
@@ -1192,7 +1016,7 @@
       "filename": "exclamacao_1",
       "frame": {
         "x": 12,
-        "y": 210,
+        "y": 178,
         "w": 12,
         "h": 16
       },
@@ -1214,7 +1038,7 @@
       "filename": "exclamacao_2",
       "frame": {
         "x": 24,
-        "y": 210,
+        "y": 178,
         "w": 12,
         "h": 16
       },
@@ -1236,7 +1060,7 @@
       "filename": "exclamacao_3",
       "frame": {
         "x": 36,
-        "y": 210,
+        "y": 178,
         "w": 12,
         "h": 16
       },
@@ -1262,7 +1086,7 @@
     "format": "RGBA8888",
     "size": {
       "w": 144,
-      "h": 226
+      "h": 194
     },
     "scale": "1",
     "frameTags": [
@@ -1297,51 +1121,39 @@
         "direction": "forward"
       },
       {
-        "name": "engrenagens",
-        "from": 21,
-        "to": 24,
-        "direction": "forward"
-      },
-      {
-        "name": "engrenagens_lento",
-        "from": 25,
-        "to": 28,
-        "direction": "forward"
-      },
-      {
         "name": "terminal",
-        "from": 29,
-        "to": 34,
+        "from": 21,
+        "to": 26,
         "direction": "forward"
       },
       {
         "name": "editor",
-        "from": 35,
-        "to": 40,
+        "from": 27,
+        "to": 32,
         "direction": "forward"
       },
       {
         "name": "lupa",
+        "from": 33,
+        "to": 36,
+        "direction": "forward"
+      },
+      {
+        "name": "antena",
+        "from": 37,
+        "to": 40,
+        "direction": "forward"
+      },
+      {
+        "name": "papeis",
         "from": 41,
         "to": 44,
         "direction": "forward"
       },
       {
-        "name": "antena",
+        "name": "exclamacao",
         "from": 45,
         "to": 48,
-        "direction": "forward"
-      },
-      {
-        "name": "papeis",
-        "from": 49,
-        "to": 52,
-        "direction": "forward"
-      },
-      {
-        "name": "exclamacao",
-        "from": 53,
-        "to": 56,
         "direction": "forward"
       }
     ]

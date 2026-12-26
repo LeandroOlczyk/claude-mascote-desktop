@@ -54,7 +54,6 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 |---|---|---|
 | pensando, martelando, escrevendo, investigando, internet, ajudantes, organizando | prompt, Bash (**martelando é o Bash**), Edit/Write (escrevendo), Read/Grep (investigando), web, subagentes, compactação | trabalhando |
 | tropeco, erro, susto | falha de ferramenta, falha do Claude, interrupção | alerta |
-| sonolento | alguns minutos sem eventos | dormindo |
 | acenar, tchau | início e fim da sessão | feliz |
 | espreguicar, olhar_esquerda, olhar_direita | acordar; cursor perto, de um lado | ocioso |
 | pendurado | enquanto o usuário arrasta o mascote | susto |
@@ -62,7 +61,7 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 
 ## Objetos (`skins/_comum`)
 
-Engrenagens (e `engrenagens_lento`, usada em "pensando"), terminal (martelando, o Bash), editor (escrevendo), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem e exclamação são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada e as engrenagens aparecem sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo. Os ajudantes são cópias do corpo (tag de `trabalhando`) em metade da escala.
+Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem e exclamação são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo. Os ajudantes são cópias do corpo (tag de `trabalhando`) em metade da escala.
 
 - `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 2 a 6 quadros de no máximo 24×24 (cada objeto pode ter o seu tamanho).
 - `_comum/objetos.json`: `{ "<animação lógica>": [ { "tag": "terminal", "ponto": "mao", "deslocamento": [dx, dy] } ] }`, com `ponto` igual a `"cabeca"` ou `"mao"`.
