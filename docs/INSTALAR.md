@@ -39,6 +39,7 @@ Se não conseguir ligar ao Claude Code, o instalador avisa e termina mesmo assim
 - **Um clique** no mascote: ele dá um pulinho e repete a última mensagem. Com a lâmpada acesa (o Claude esperando você), o clique apaga a lâmpada e traz para a frente a janela do Claude que está esperando. Ela só volta a acender com um pedido novo.
 - **Dois cliques** com ele dormindo: ele acorda.
 - **Cinza, com uma tomada solta**: ele está desligado do Claude Code. Um clique mostra o que fazer.
+- **Pets pequenos ao lado dele**: são os ajudantes que o Claude chamou, um para cada agente. Eles trabalham ali e vão embora quando terminam. Um "+2" quer dizer que há mais dois que não couberam.
 - **Arrastar**: segure o mascote e solte onde quiser. Perto de um canto da tela, ele gruda.
 - **Botão direito** no mascote (ou no ícone dele, perto do relógio): abre o menu.
 

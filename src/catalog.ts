@@ -1,5 +1,6 @@
 // "Ver todas as animações": percorre o catálogo, uma animação por vez. A temporização é de quem usa.
 
+import type { Helper } from "./helpers";
 import { ANIM_CATALOG, type AnimName } from "./stateMachine";
 
 /** Quanto tempo cada animação fica em cena. */
@@ -33,6 +34,13 @@ export const ANIM_LABELS: Readonly<Record<AnimName, string>> = {
   pulo: "Pulando",
   desconectado: "Desligado do Claude",
 };
+
+/** Os ajudantes que aparecem na etapa "Chamando ajudantes" quando não há nenhum de verdade. */
+export const DEMO_HELPERS: readonly Helper[] = [
+  { id: "demo-1", activity: "escrevendo" },
+  { id: "demo-2", activity: "procurando" },
+  { id: "demo-3", activity: "comando" },
+];
 
 export class CatalogTour {
   private index: number | null = null;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boundingBox, helperRects, MAX_HELPERS, MAX_OFFSET, objectRect, overlayRects, parseOverlayTable } from "./overlays";
+import { boundingBox, helperRects, MAX_OFFSET, objectRect, overlayRects, parseOverlayTable } from "./overlays";
 
 describe("parseOverlayTable", () => {
   const lamp = { tag: "lampada", ponto: "cabeca", deslocamento: [0, -12] };
@@ -61,20 +61,20 @@ describe("objectRect", () => {
 describe("helperRects", () => {
   const body = { w: 48, h: 48 };
 
-  it("metade do corpo, com os pés na mesma linha, à esquerda", () => {
-    expect(helperRects(body, 2, "left")).toEqual([
+  it("três lugares à esquerda, com os pés na linha dos do corpo", () => {
+    expect(helperRects(body, "left")).toEqual([
       { x: -24, y: 24, w: 24, h: 24 },
       { x: -48, y: 24, w: 24, h: 24 },
+      { x: -72, y: 24, w: 24, h: 24 },
     ]);
   });
 
   it("à direita começam depois do corpo", () => {
-    expect(helperRects(body, 1, "right")).toEqual([{ x: 48, y: 24, w: 24, h: 24 }]);
+    expect(helperRects(body, "right")[0]).toEqual({ x: 48, y: 24, w: 24, h: 24 });
   });
 
-  it("vale de 0 a 3 ajudantes", () => {
-    expect(helperRects(body, 9, "left")).toHaveLength(MAX_HELPERS);
-    expect(helperRects(body, -1, "left")).toHaveLength(0);
+  it("o tamanho deles não depende do da skin", () => {
+    expect(helperRects({ w: 64, h: 80 }, "right")[1]).toEqual({ x: 88, y: 56, w: 24, h: 24 });
   });
 });
 

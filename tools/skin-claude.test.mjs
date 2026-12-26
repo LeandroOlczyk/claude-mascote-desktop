@@ -37,6 +37,19 @@ const TAGS_ESPERADAS = {
   desconectado: 'offline',
 };
 
+// O que os ajudantes fazem, com a quantidade de quadros de cada tag.
+const TAGS_AJUDANTES = {
+  ajudante_indo_esquerda: 2,
+  ajudante_indo_direita: 2,
+  ajudante_acenando: 2,
+  ajudante_abrindo: 2,
+  ajudante_escrevendo: 9,
+  ajudante_comando: 9,
+  ajudante_procurando: 5,
+  ajudante_pensando: 5,
+  ajudantes_extras: 9, // "+1" a "+9"
+};
+
 const MAXIMO_OBJETO = 24;
 const PONTOS_VALIDOS = ['cabeca', 'mao'];
 
@@ -127,10 +140,11 @@ describe('skins/_comum', () => {
     assert.equal(quadrosDaTag(sheet, tagPorNome(sheet, 'lampada')).length, 1);
   });
 
-  test('cada tag do sheet.json tem de 1 a 6 quadros de até 24×24 dentro da imagem', () => {
+  test('cada tag do sheet.json tem de 1 a 6 quadros (9 nos ajudantes) de até 24×24 dentro da imagem', () => {
     for (const tag of sheet.meta.frameTags) {
       const quadros = quadrosDaTag(sheet, tag);
-      assert.ok(quadros.length >= 1 && quadros.length <= 6, `${tag.name}: ${quadros.length} quadros`);
+      if (tag.name in TAGS_AJUDANTES) assert.equal(quadros.length, TAGS_AJUDANTES[tag.name], tag.name);
+      else assert.ok(quadros.length >= 1 && quadros.length <= 6, `${tag.name}: ${quadros.length} quadros`);
       for (const quadro of quadros) {
         assert.ok(quadro.frame.w <= MAXIMO_OBJETO && quadro.frame.h <= MAXIMO_OBJETO, `${tag.name}: quadro maior que 24×24`);
         assert.ok(Number.isInteger(quadro.duration) && quadro.duration > 0, `${tag.name}: duration em ms`);
@@ -150,10 +164,10 @@ describe('skins/_comum', () => {
     });
   }
 
-  test('os 14 objetos existem e todos são usados (nada sobrando em _comum)', () => {
+  test('os 14 objetos existem e são usados, e o resto são os ajudantes (nada sobrando em _comum)', () => {
     const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao', 'tomada'];
     const nomes = sheet.meta.frameTags.map((t) => t.name);
-    assert.deepEqual([...nomes].sort(), [...esperados].sort());
+    assert.deepEqual([...nomes].sort(), [...esperados, ...Object.keys(TAGS_AJUDANTES)].sort());
     const usados = new Set(Object.values(objetos).flatMap((lista) => lista.flatMap((o) => [o.tag, o.abertura ?? o.tag])));
     assert.deepEqual([...usados].sort(), [...esperados].sort());
   });

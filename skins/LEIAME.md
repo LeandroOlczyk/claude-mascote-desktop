@@ -38,7 +38,7 @@ Uma skin é uma pasta com três arquivos. Para instalar, copie a pasta para `%AP
 
 ## Cores
 
-O menu **Cor** troca dois tons exatos da arte pelos da cor escolhida: `#D97757` (corpo) e `#B5573A` (sombra). Se quiser que a sua skin acompanhe o menu, use esses dois tons no corpo; com outras cores, ela fica sempre como você desenhou (só os detalhes laranja dos objetos mudam).
+O menu **Cor** troca três tons exatos da arte pelos da cor escolhida: `#D97757` (corpo), `#B5573A` (sombra) e `#E4A089` (ajudantes). Se quiser que a sua skin acompanhe o menu, use os dois primeiros no corpo; com outras cores, ela fica sempre como você desenhou (só os ajudantes e os detalhes laranja dos objetos mudam).
 
 ## Exportar do Aseprite
 
@@ -68,12 +68,16 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 
 ## Objetos (`skins/_comum`)
 
-Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem, exclamação e tomada são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo. Os ajudantes são cópias do corpo (tag de `trabalhando`) em metade da escala.
+Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem, exclamação e tomada são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo.
 
-- `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 1 a 6 quadros de no máximo 24×24 (cada objeto pode ter o seu tamanho).
+- `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 1 a 6 quadros (as dos ajudantes, até 9) de no máximo 24×24 (cada objeto pode ter o seu tamanho).
 - `_comum/objetos.json`: `{ "<animação lógica>": [ { "tag": "terminal", "ponto": "mao", "deslocamento": [dx, dy] } ] }`, com `ponto` igual a `"cabeca"` ou `"mao"`.
 - `"abertura": "<tag>"` (opcional): quadros, do mesmo tamanho do objeto, que tocam quando ele entra em cena e, ao contrário, quando sai. É como o notebook abre e fecha; objetos com a mesma abertura trocam entre si sem fechar.
 - Convenção: a âncora do objeto é o **centro da base do quadro do objeto** (`x = largura / 2`, `y = altura`). Ela fica em `ponto + deslocamento`, em pixels da skin antes da escala, relativos ao canto superior esquerdo do quadro do corpo. Mantenha os objetos dentro do quadro do corpo.
+
+### Ajudantes
+
+Cada agente que o Claude chama vira um pet pequeno ao lado do mascote, igual em todas as skins. A arte dele também fica em `_comum/sheet.png` (24×24, com os pés 2 px acima da base) e não entra no `objetos.json`: `ajudante_indo_esquerda`, `ajudante_indo_direita`, `ajudante_acenando`, `ajudante_abrindo` (o notebook), `ajudante_escrevendo`, `ajudante_comando`, `ajudante_procurando`, `ajudante_pensando` e `ajudantes_extras` (9 quadros, de "+1" a "+9"). Sem essas tags, os ajudantes não aparecem.
 
 ## Testar
 

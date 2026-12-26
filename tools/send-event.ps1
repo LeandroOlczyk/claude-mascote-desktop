@@ -21,6 +21,10 @@ O balão só mostra o nome de arquivos; o resto vira uma frase simples.
 .PARAMETER Session
 Identificador da sessão. Padrão: teste.
 
+.PARAMETER Agent
+Identificador do agente que causou o evento. Vazio (padrão): a conversa principal. Um SubagentStart com -Agent traz
+um ajudante para a tela; os eventos com o mesmo -Agent dizem o que ele faz, e o SubagentStop o leva embora.
+
 .PARAMETER Cwd
 Pasta do projeto enviada no campo cwd (o mascote usa o nome da última pasta para achar a janela que
 espera sua resposta). Padrão: a pasta atual.
@@ -47,6 +51,10 @@ powershell -File tools/send-event.ps1 -Event PermissionRequest -Tool Bash -Detai
 # A lâmpada acende; clicar nela traz a janela cujo título contém "meu-app".
 
 .EXAMPLE
+powershell -File tools/send-event.ps1 -Event SubagentStart -Agent a1
+# Um pet pequeno sai de trás do mascote. Depois: -Event PreToolUse -Tool Read -Agent a1 (pega a lupa).
+
+.EXAMPLE
 powershell -File tools/send-event.ps1 -Demo -Port 47823
 #>
 [CmdletBinding()]
@@ -59,6 +67,7 @@ param(
     [string]$Tool = 'Bash',
     [string]$Detail = '',
     [string]$Session = 'teste',
+    [string]$Agent = '',
     [string]$Cwd = (Get-Location).Path,
     [string]$NotificationType = '',
     [ValidateRange(1024, 65535)]
@@ -110,11 +119,15 @@ function New-ToolInput([string]$Ferramenta, [string]$Texto) {
     return @{ $campo = $Texto }
 }
 
-function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [string]$Sessao, [string]$TipoNotificacao, [string]$Pasta) {
+function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [string]$Sessao, [string]$TipoNotificacao, [string]$Pasta, [string]$Agente) {
     $payload = [ordered]@{
         session_id      = $Sessao
         hook_event_name = $NomeEvento
         cwd             = $Pasta
+    }
+    if ($Agente) {
+        $payload.agent_id = $Agente
+        $payload.agent_type = 'general-purpose'
     }
     if ($EventosComFerramenta -contains $NomeEvento) {
         $payload.tool_name = $Ferramenta
@@ -136,7 +149,7 @@ function Write-FalhaEExit([string]$Mensagem) {
 }
 
 function Send-Evento([hashtable]$Parametros) {
-    $payload = New-Payload $Parametros.Event $Parametros.Tool $Parametros.Detail $Parametros.Session $Parametros.NotificationType $Parametros.Cwd
+    $payload = New-Payload $Parametros.Event $Parametros.Tool $Parametros.Detail $Parametros.Session $Parametros.NotificationType $Parametros.Cwd $Parametros.Agent
     $corpo = [System.Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Depth 5 -Compress))
     $uri = "http://127.0.0.1:$($Parametros.Port)/event"
     try {
@@ -168,8 +181,12 @@ function Get-SequenciaDemo {
         @{ Event = 'PreToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
         @{ Event = 'PostToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
         @{ Event = 'PreToolUse'; Tool = 'Task'; Detail = 'Revisar os testes' },
-        @{ Event = 'SubagentStart' },
-        @{ Event = 'SubagentStop' },
+        @{ Event = 'SubagentStart'; Agent = 'a1' },
+        @{ Event = 'SubagentStart'; Agent = 'a2' },
+        @{ Event = 'PreToolUse'; Tool = 'Read'; Detail = 'src/login.ts'; Agent = 'a1' },
+        @{ Event = 'PreToolUse'; Tool = 'Bash'; Detail = 'npm test'; Agent = 'a2' },
+        @{ Event = 'SubagentStop'; Agent = 'a1' },
+        @{ Event = 'SubagentStop'; Agent = 'a2' },
         @{ Event = 'PreCompact' },
         @{ Event = 'Interrupt' },
         @{ Event = 'StopFailure'; Detail = 'rate_limit' },
@@ -196,6 +213,7 @@ $base = @{
     Tool             = $Tool
     Detail           = $Detail
     Session          = $Session
+    Agent            = $Agent
     NotificationType = $NotificationType
     Cwd              = $Cwd
     Port             = $Port

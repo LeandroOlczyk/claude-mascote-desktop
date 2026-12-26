@@ -3,7 +3,8 @@
 // então roda nos testes sem DOM nem Tauri.
 
 import type { BubbleOptions } from "./bubble";
-import { ANIM_LABELS, CATALOG_STEP_MS, CatalogTour } from "./catalog";
+import { ANIM_LABELS, CATALOG_STEP_MS, CatalogTour, DEMO_HELPERS } from "./catalog";
+import type { Helper } from "./helpers";
 import type { GazeAnim } from "./interaction";
 import {
   type BubblePlan,
@@ -24,6 +25,8 @@ export interface PetView {
   play(anim: AnimName): void;
   setLoop(anim: AnimName): void;
   playIntro(intro: AnimName, then: AnimName): void;
+  /** Um pet pequeno para cada agente trabalhando. `animated: false`: aparecem e somem no lugar, sem andar. */
+  setHelpers(helpers: readonly Helper[], animated: boolean): void;
 }
 
 export interface BubbleView {
@@ -77,11 +80,14 @@ export class PetController {
     const output = this.machine.handle(event);
     if (output !== null) this.applyMachine(output);
     else if (interrupted) this.restore();
+    this.showHelpers();
   }
 
   /** Avança os timers da máquina (a cada segundo). */
   tick(): void {
-    if (!this.tour.running) this.applyMachine(this.machine.tick());
+    if (this.tour.running) return;
+    this.applyMachine(this.machine.tick());
+    this.showHelpers();
   }
 
   /**
@@ -145,7 +151,9 @@ export class PetController {
   /** Há ligação com o Claude Code? `reason` diz por que não (null: há). No meio do catálogo, vale ao fim dele. */
   setConnection(reason: string | null): void {
     const output = this.machine.setConnection(reason);
-    if (!this.tour.running) this.applyMachine(output);
+    if (this.tour.running) return;
+    this.applyMachine(output);
+    this.showHelpers();
   }
 
   setSleepMinutes(minutes: number): void {
@@ -175,6 +183,12 @@ export class PetController {
   private restore(): void {
     const output = this.machine.current();
     this.present(output, null, bubbleFor(output, this.prefs));
+    this.showHelpers();
+  }
+
+  /** O "Não perturbe" também dispensa os ajudantes de andar e acenar. */
+  private showHelpers(): void {
+    this.view.setHelpers(this.machine.helpers(), !this.prefs.naoPerturbe);
   }
 
   private present(output: Output, intro: AnimName | null, bubble: BubblePlan): void {
@@ -228,6 +242,9 @@ export class PetController {
   private showCatalogStep(anim: AnimName): void {
     this.safely(() => this.view.play(anim), anim);
     this.bubble.show(ANIM_LABELS[anim], QUIET);
+    // A etapa é curta: na demonstração eles já surgem trabalhando.
+    if (anim === "ajudantes" && this.machine.helpers().length === 0) this.view.setHelpers(DEMO_HELPERS, false);
+    else this.showHelpers();
     this.tourTimer = this.scheduler.setTimeout(() => this.advanceCatalog(), CATALOG_STEP_MS);
   }
 

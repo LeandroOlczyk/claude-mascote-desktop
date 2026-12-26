@@ -196,6 +196,58 @@ describe("notebook abrindo e fechando", () => {
   });
 });
 
+describe("ajudantes", () => {
+  const names = () => drawn.map(({ source, at }) => (source.name === "objetos" ? objectNames.get(at)?.split(":")[0] : "corpo"));
+
+  it("são desenhados atrás do corpo, em qualquer animação, e somem sem deixar timer", () => {
+    sprite.play("ocioso");
+    sprite.setHelpers([{ id: "a", activity: "procurando" }], true);
+    expect(names()).toEqual(["ajudante_indo_esquerda", "corpo"]);
+    pass(3_000);
+    expect(names()).toEqual(["ajudante_procurando", "corpo"]);
+    sprite.play("alerta");
+    expect(names()).toEqual(["ajudante_procurando", "corpo", "lampada"]);
+    sprite.setHelpers([], true);
+    pass(5_000);
+    expect(names()).toEqual(["corpo", "lampada"]);
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(1);
+  });
+
+  it("trocar a cor ou o lado não os faz chegar de novo", () => {
+    sprite.setHelpers([{ id: "a", activity: "pensando" }], true);
+    pass(3_000);
+    show("azul");
+    expect(names()).toEqual(["ajudante_pensando", "corpo"]);
+    sprite.setSkin(skin, computeLayout(skin.config, skin.common, "right"), 3, "azul");
+    expect(names()).toEqual(["ajudante_pensando", "corpo"]);
+  });
+
+  it("a pose de chamar ajudantes, sozinha, não desenha nenhum", () => {
+    sprite.play("ajudantes");
+    pass(1_000);
+    expect(names()).toEqual(["corpo", "editor"]);
+  });
+
+  it("sem os objetos compartilhados não aparecem", () => {
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota");
+    sprite.setHelpers([{ id: "a", activity: "pensando" }], true);
+    expect(names()).toEqual(["corpo"]);
+  });
+
+  it("um _comum sem a arte deles continua valendo para os objetos, e o log diz o que falta", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const animations = new Map([...skin.common!.animations].filter(([tag]) => tag !== "ajudante_acenando"));
+    const incomplete = { ...skin, common: { ...skin.common!, animations } };
+    sprite.setSkin(incomplete, layout, 3, "terracota");
+    sprite.setSkin(incomplete, layout, 4, "terracota");
+    sprite.setHelpers([{ id: "a", activity: "pensando" }], true);
+    sprite.play("alerta");
+    expect(names()).toEqual(["corpo", "lampada"]);
+    expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ajudante_acenando"));
+    log.mockRestore();
+  });
+});
+
 describe("cor do corpo", () => {
   const colors = () => drawn.map(({ source }) => [source.name, source.color ?? "original"]);
 
@@ -208,7 +260,8 @@ describe("cor do corpo", () => {
   it("a cor vale no corpo, nos ajudantes e nos objetos", () => {
     show("verde");
     sprite.play("ajudantes");
-    expect(colors()).toHaveLength(1 + layout.helperSlots.length + 1);
+    sprite.setHelpers([{ id: "a", activity: "pensando" }], false);
+    expect(colors()).toHaveLength(3);
     expect(new Set(colors().map(([, color]) => color))).toEqual(new Set(["111,176,127"]));
   });
 

@@ -16,14 +16,14 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
 - Desenvolvimento: `npm run tauri dev` · Instalador: `npm run tauri build` → `src-tauri/target/release/bundle/nsis/ClaudePet_<versão>_x64-setup.exe`
 - GitHub: `.github/workflows/instalador.yml` (tag `vX.Y.Z` = `version` do tauri.conf.json → Release em rascunho; manual → artefato). Guia: `docs/INSTALAR.md`.
 - Arte provisória: `npm run gen:sprite` (gera `skins/claude`, `skins/_comum`, `tools/icon.png` e, a partir dele, os ícones do app em `src-tauri/icons`).
-- Simular eventos: `powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm test" [-Cwd C:\proj\app]` · `-Demo` passa por 21 eventos.
+- Simular eventos: `powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm test" [-Cwd C:\proj\app]` · `-Agent a1` faz dele o evento de um ajudante · `-Demo` passa por 25 eventos.
 - Hooks: `ClaudePet.exe --install-hooks [--port N] [--settings CAMINHO] [--shell auto|bash|powershell]` / `--uninstall-hooks` / `--help`.
 
 ## Pastas
 - `src/` — `main.ts` (partida), `controller.ts` (liga máquina, sprite, balão, cliques, olhar, arrasto), `stateMachine.ts` (evento → estado; pura), `messages.ts` (frases do balão),
   `presentation.ts` (saída da máquina + preferências → animação/balão), `settingsApplier.ts`, `interaction.ts` (regras de clique/arrasto/olhar; puras),
-  `pointerBinding.ts` (DOM + evento `pointer`), `hitmask.ts` (máscara alfa por quadro), `skin.ts`, `overlays.ts` (objetos e ajudantes),
-  `propTransition.ts` (notebook abrindo e fechando), `palette.ts` (tons de cada cor), `layout.ts` (tamanho do canvas e da janela), `sprite.ts`, `catalog.ts` ("Ver todas as animações"), `bubble.ts`, `backend.ts` (invoke/eventos validados),
+  `pointerBinding.ts` (DOM + evento `pointer`), `hitmask.ts` (máscara alfa por quadro), `skin.ts`, `overlays.ts` (objetos e lugares dos ajudantes), `helpers.ts` (que agentes estão trabalhando), `helperCrew.ts` (os pets pequenos: andar, trabalhar, acenar),
+  `propTransition.ts` (notebook abrindo e fechando), `palette.ts` (os três tons de cada cor), `layout.ts` (tamanho do canvas e da janela), `sprite.ts`, `catalog.ts` ("Ver todas as animações"), `bubble.ts`, `backend.ts` (invoke/eventos validados),
   `contracts.ts` + `json.ts` (validação do que vem do Rust).
 - `src-tauri/src/` — `lib.rs` (CLI, comandos `#[tauri::command]`, partida), `config.rs`, `color.rs`, `skins.rs`, `server.rs`, `connection.rs` (há ligação com o Claude Code?), `hooks_installer.rs`, `tray.rs` (menu único
   da bandeja e do botão direito), `pointer.rs` (amostragem do cursor, click-through, arrasto), `focus.rs` (achar/trazer a janela que espera),
@@ -35,11 +35,11 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
 
 ## Contratos (detalhes na ficha da Fase 2)
 - config.json (`%APPDATA%\ClaudePet\config.json`, dono `config.rs`, gravação mescla e preserva chaves desconhecidas): `porta` (1024–65535, 47823),
-  `personagem` ("claude"), `cor` (terracota|azul|verde|lilas|rosa; troca os tons #D97757 e #B5573A da arte), `escala` (2|3|4, 3; substitui a do skin.json), `canto` (inferior-direito|inferior-esquerdo|superior-direito|superior-esquerdo|null),
+  `personagem` ("claude"), `cor` (terracota|azul|verde|lilas|rosa; troca os tons #D97757, #B5573A e #E4A089 da arte), `escala` (2|3|4, 3; substitui a do skin.json), `canto` (inferior-direito|inferior-esquerdo|superior-direito|superior-esquerdo|null),
   `posicao` ({x,y} físicos ou null), `minutosParaDormir` (1–30, 5), `balao` (true), `naoPerturbe` (false). Valor inválido → padrão daquela chave.
 - Comandos: `connection_status` → `{message: motivo|null}` (null = há ligação), `get_settings`, `load_skin({nome})` → `{nome, manifesto, atlas, imagem: data URL, comum|null}`, `set_click_through({ignore})`,
   `start_drag({grabX, grabY})` (ponto de pega, lógico), `open_menu`, `focus_waiting_window({project})` → bool, `set_content_size({width,height})` (lógicos, 96–640).
-- Eventos: `claude-event` `{sessionId, event, toolName, detail, notificationType, trigger, project, receivedAt}` (project = última pasta do cwd; trigger = "manual"|"auto" no PreCompact), `connection {message}` (só quando muda),
+- Eventos: `claude-event` `{sessionId, agentId, event, toolName, detail, notificationType, trigger, project, receivedAt}` (agentId = `agent_id`, só nos eventos de um agente; project = última pasta do cwd; trigger = "manual"|"auto" no PreCompact), `connection {message}` (só quando muda),
   `settings-changed` (Settings), `pointer {x, y, near}` (≤20/s, só com o cursor a ≤400 px), `drag {dragging}`, `menu-action {action:"catalogo"}`,
   `hooks-reinstalled {ok, message}`.
 - Hooks gerados (Git Bash): `curl -s -m 1 --noproxy '*' -X POST -H "Content-Type: application/json" -H "X-ClaudePet: 1" --data-binary @- http://127.0.0.1:<porta>/event || true`,
@@ -60,6 +60,8 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
   disso, reativam (menos o SubagentStop). Compactar no meio do trabalho volta a "pensando"; `/compact` ou compactação com o Claude parado, a ocioso.
 - Aviso discreto (pedido do dono): a lâmpada se acende uma vez (`acender`) e fica acesa, com o corpo parado. O clique a apaga (`acknowledge`) e traz a
   janela; só um pedido novo a reacende (a Notification repetida do mesmo pedido é ignorada e, com a lâmpada acesa, não troca a frase).
+- Ajudantes (prévia aprovada pelo dono): um pet pequeno por agente, do `SubagentStart` ao `SubagentStop` (ou interrupção, fim da sessão, desconexão, 10 min sem sinal nem pedido aberto); três lugares e "+N"; ≥ 3 s por atividade.
+  Agente interno do Claude Code, que não avisa o começo, não aparece. O mascote ignora as ferramentas deles; cada pedido (do Claude ou de um ajudante) tem a própria lâmpada, que só quem pediu ou o usuário apaga (a de um lembrete sem pedido conhecido, o próximo evento de qualquer um).
 - Reações na medida: turno de 1 min ou mais (`longTurnMs`) termina em confete, os outros em sorriso (`sorrir`); o tropeço só vem a cada 3 falhas
   de ferramenta seguidas (`FAILURES_TO_STUMBLE`), e as outras não mudam nada na tela.
 - Uma instância por usuário (`single_instance.rs`, evento nomeado do Windows; nome próprio em debug): abrir de novo só traz de volta o mascote oculto.
@@ -75,5 +77,4 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
   Desinstalar fecha o app, roda `--uninstall-hooks`, apaga a entrada Run e mantém `%APPDATA%\ClaudePet`; nada disso roda com `/UPDATE`.
 - "Iniciar com o Windows": `HKCU\...\Run\ClaudePet` = exe entre aspas; o registro é a fonte da verdade (item marcável da bandeja).
   O app pergunta uma vez, na primeira abertura (`perguntouIniciarComWindows` no config.json; não em debug).
-- Log: `%APPDATA%\ClaudePet\claudepet.log` (troca para `.old` acima de 256 KB); nunca settings.json, payloads de eventos nem a pasta do usuário.
-- Backups do settings.json: ficam só os 5 mais recentes (`settings.json.claudepet-backup-*`).
+- Log: `%APPDATA%\ClaudePet\claudepet.log` (troca para `.old` acima de 256 KB); nunca settings.json, payloads de eventos nem a pasta do usuário. Backups do settings.json: ficam só os 5 mais recentes (`settings.json.claudepet-backup-*`).

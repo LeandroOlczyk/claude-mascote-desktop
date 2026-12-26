@@ -568,6 +568,9 @@ describe("isClaudeEvent", () => {
     expect(isClaudeEvent({ ...ev("Stop"), project: 3 })).toBe(false);
     expect(isClaudeEvent({ ...ev("PreCompact"), trigger: "auto" })).toBe(true);
     expect(isClaudeEvent({ ...ev("PreCompact"), trigger: 3 })).toBe(false);
+    expect(isClaudeEvent({ ...ev("SubagentStart"), agentId: "a1" })).toBe(true);
+    expect(isClaudeEvent({ ...ev("SubagentStart"), agentId: null })).toBe(true);
+    expect(isClaudeEvent({ ...ev("SubagentStart"), agentId: 3 })).toBe(false);
   });
 
   it("aceita o contrato e rejeita formatos errados", () => {

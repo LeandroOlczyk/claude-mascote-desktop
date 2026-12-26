@@ -28,7 +28,7 @@ const common: ParsedCommon = {
 describe("computeLayout", () => {
   it("sem _comum: o corpo e os ajudantes", () => {
     const layout = computeLayout(config, null, "left");
-    expect(layout).toMatchObject({ width: 120, height: 48, body: [72, 0] });
+    expect(layout).toMatchObject({ width: 120, height: 48, body: [72, 0], helperHome: 84 });
     expect(layout.helperSlots).toEqual([
       { x: 48, y: 24, w: 24, h: 24 },
       { x: 24, y: 24, w: 24, h: 24 },
@@ -38,7 +38,7 @@ describe("computeLayout", () => {
 
   it("com ajudantes à direita o corpo fica encostado à esquerda", () => {
     const layout = computeLayout(config, null, "right");
-    expect(layout).toMatchObject({ width: 120, body: [0, 0] });
+    expect(layout).toMatchObject({ width: 120, body: [0, 0], helperHome: 12 });
     expect(layout.helperSlots[0]).toEqual({ x: 48, y: 24, w: 24, h: 24 });
   });
 

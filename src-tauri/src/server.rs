@@ -36,6 +36,7 @@ const CONTINUE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
 const MARKER_HEADER: &str = "X-ClaudePet";
 
 const MAX_SESSION_ID: usize = 64;
+const MAX_AGENT_ID: usize = 128;
 const MAX_EVENT: usize = 40;
 const MAX_TOOL_NAME: usize = 64;
 const MAX_NOTIFICATION_TYPE: usize = 40;
@@ -55,6 +56,8 @@ pub struct ServerStatus {
 #[serde(rename_all = "camelCase")]
 pub struct PetEvent {
     pub session_id: String,
+    /// O agente (ajudante) que causou o evento; `None` na conversa principal.
+    pub agent_id: Option<String>,
     pub event: String,
     pub tool_name: Option<String>,
     pub detail: Option<String>,
@@ -316,6 +319,7 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
     let detail = payload.detail(&event);
     Ok(PetEvent {
         session_id: payload.session_id.0.unwrap_or_default(),
+        agent_id: payload.agent_id.0,
         tool_name: payload.tool_name.0,
         notification_type: payload.notification_type.0,
         trigger: payload.trigger.0,
@@ -333,6 +337,7 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
 struct HookPayload {
     hook_event_name: Text<MAX_EVENT>,
     session_id: Text<MAX_SESSION_ID>,
+    agent_id: Text<MAX_AGENT_ID>,
     tool_name: Text<MAX_TOOL_NAME>,
     notification_type: Text<MAX_NOTIFICATION_TYPE>,
     trigger: Text<MAX_TRIGGER>,
@@ -937,6 +942,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(e.session_id, "abc");
+        assert_eq!(e.agent_id, None);
         assert_eq!(e.event, "PreToolUse");
         assert_eq!(e.tool_name.as_deref(), Some("Bash"));
         assert_eq!(e.detail.as_deref(), Some("npm test"));
@@ -947,6 +953,20 @@ mod tests {
         assert_eq!(v["toolName"], "Bash");
         assert_eq!(v["receivedAt"], 42);
         assert!(v["notificationType"].is_null());
+        assert!(v["agentId"].is_null());
+    }
+
+    #[test]
+    fn agent_id_goes_to_the_frontend() {
+        let e = parse(
+            r#"{"hook_event_name":"SubagentStart","session_id":"abc","agent_id":"a1\nb","agent_type":"Explore"}"#,
+        )
+        .unwrap();
+        // Sem quebra de linha: o frontend a usa para separar a sessão do agente.
+        assert_eq!(e.agent_id.as_deref(), Some("a1 b"));
+        assert_eq!(serde_json::to_value(&e).unwrap()["agentId"], "a1 b");
+        let e = parse(r#"{"hook_event_name":"SubagentStart","agent_id":7}"#).unwrap();
+        assert_eq!(e.agent_id, None);
     }
 
     #[test]
@@ -1084,11 +1104,12 @@ mod tests {
     fn every_field_respects_its_limit() {
         let big = "x".repeat(500);
         let json = format!(
-            r#"{{"hook_event_name":"{big}","session_id":"{big}","tool_name":"{big}","notification_type":"{big}","tool_input":{{"command":"{big}"}}}}"#
+            r#"{{"hook_event_name":"{big}","session_id":"{big}","agent_id":"{big}","tool_name":"{big}","notification_type":"{big}","tool_input":{{"command":"{big}"}}}}"#
         );
         let e = parse(&json).unwrap();
         assert_eq!(e.event.chars().count(), MAX_EVENT);
         assert_eq!(e.session_id.chars().count(), MAX_SESSION_ID);
+        assert_eq!(e.agent_id.unwrap().chars().count(), MAX_AGENT_ID);
         assert_eq!(e.tool_name.unwrap().chars().count(), MAX_TOOL_NAME);
         assert_eq!(
             e.notification_type.unwrap().chars().count(),

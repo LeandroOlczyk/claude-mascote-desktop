@@ -6,9 +6,9 @@ import type { Point } from "./json";
 import {
   boundingBox,
   type HelperSide,
+  helperHome,
   helperRects,
   largestFrame,
-  MAX_HELPERS,
   overlayRects,
   type Rect,
   type Size,
@@ -30,6 +30,8 @@ export interface PetLayout {
   body: Point;
   /** Espaço de cada ajudante, já em coordenadas do canvas. */
   helperSlots: readonly Rect[];
+  /** O x atrás do corpo, de onde os ajudantes saem. */
+  helperHome: number;
 }
 
 function tagSize(animations: Animations, tag: string): Size | null {
@@ -51,13 +53,14 @@ export function computeLayout(
       : [...common.table.values()].flatMap((list) =>
           overlayRects(config, list, (tag) => tagSize(common.animations, tag)),
         );
-  const helpers = helperRects({ w, h }, MAX_HELPERS, side);
+  const helpers = helperRects({ w, h }, side);
   const box = boundingBox([bodyRect, ...objects, ...helpers]);
   return {
     width: box.w,
     height: box.h,
     body: [0 - box.x, 0 - box.y], // 0 - x evita o -0
     helperSlots: helpers.map((rect) => ({ ...rect, x: rect.x - box.x, y: rect.y - box.y })),
+    helperHome: helperHome(0 - box.x, w),
   };
 }
 

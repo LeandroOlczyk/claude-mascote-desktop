@@ -1,5 +1,6 @@
 // Máquina de estados do mascote: pura, sem DOM nem Tauri. O relógio é injetado.
 
+import { type Helper, HelperRoster } from "./helpers";
 import {
   failureMessage,
   HELPERS_MESSAGE,
@@ -21,6 +22,8 @@ export interface ClaudeEvent {
   project?: string | null;
   /** Só no PreCompact: "manual" (/compact) ou "auto". */
   trigger?: string | null;
+  /** O agente (ajudante) que causou o evento; null: a conversa principal. */
+  agentId?: string | null;
 }
 
 export type PetState =
@@ -88,6 +91,8 @@ export interface PetOptions {
   staleWorkMs: number;
   /** A partir desta duração, o fim do turno merece confete; antes, só um sorriso. */
   longTurnMs: number;
+  /** Sem eventos por este tempo, o ajudante é dado como encerrado. */
+  staleHelperMs: number;
 }
 
 const MINUTE_MS = 60_000;
@@ -100,6 +105,7 @@ const DEFAULT_OPTIONS: PetOptions = {
   staleLampMs: 30 * MINUTE_MS,
   staleWorkMs: 15 * MINUTE_MS,
   longTurnMs: MINUTE_MS,
+  staleHelperMs: 10 * MINUTE_MS,
 };
 
 const DEFAULT_SESSION = "default";
@@ -158,6 +164,8 @@ interface Session {
   failures: number;
   /** O usuário clicou na lâmpada: ela se apaga e só volta com um pedido novo. */
   acknowledged: boolean;
+  /** No pedido de um ajudante, a ferramenta que espera a aprovação do usuário; null: ele não a disse. */
+  askedTool: string | null;
 }
 
 type View = Pick<Output, "state" | "anim" | "message">;
@@ -211,6 +219,12 @@ function notificationEffect(type: string | null, prev: Session | undefined): Eff
   if (REMINDERS.has(type) && prev?.state === "lampada") return prev.acknowledged ? null : { kind: "touch" };
   return attention(message);
 }
+
+/**
+ * Lembretes de um pedido que pode ser de um ajudante, e não dizem de quem é. Se o mascote não conhece o pedido,
+ * a lâmpada fica sem dono: o próximo evento do Claude ou de um ajudante mostra que ele foi respondido.
+ */
+const UNOWNED_NOTIFICATIONS: ReadonlySet<string | null> = new Set(["permission_prompt", "agent_needs_input"]);
 
 /** Os hooks são assíncronos: um evento do turno anterior pode chegar até este tempo depois do fim dele. */
 const LATE_EVENT_MS = 3_000;
@@ -326,6 +340,21 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number, longTu
   }
 }
 
+/**
+ * O que o evento de um ajudante muda no mascote principal, que só mostra o que ele mesmo faz.
+ * `relevant`: o ajudante é conhecido ou esperava o usuário. Os agentes internos do Claude Code não são,
+ * e por isso não acordam o mascote nem o põem para trabalhar depois do fim do turno.
+ */
+function helperEffect(event: string, prev: Session | undefined, relevant: boolean, othersWorking: boolean): Effect | null {
+  if (event === "SubagentStart" && relevant && (prev === undefined || (isBusy(prev) && !isCompacting(prev)))) {
+    return set("trabalhando", "ajudantes", HELPERS_MESSAGE);
+  }
+  if (event === "SubagentStop" && relevant && prev?.anim === "ajudantes" && !othersWorking) {
+    return set("trabalhando", "trabalhando", undefined);
+  }
+  return relevant || isBusy(prev) ? { kind: "touch" } : null;
+}
+
 /** Valida o payload do evento `claude-event` (vem de fora do WebView). */
 export function isClaudeEvent(value: unknown): value is ClaudeEvent {
   if (typeof value !== "object" || value === null) return false;
@@ -339,13 +368,38 @@ export function isClaudeEvent(value: unknown): value is ClaudeEvent {
     nullableText(v.notificationType) &&
     typeof v.receivedAt === "number" &&
     (v.project === undefined || nullableText(v.project)) &&
-    (v.trigger === undefined || nullableText(v.trigger))
+    (v.trigger === undefined || nullableText(v.trigger)) &&
+    (v.agentId === undefined || nullableText(v.agentId))
   );
 }
 
+/** O que um evento muda, e em que sessão. */
+interface Change {
+  key: string;
+  effect: Effect;
+  project: string | null;
+  askedTool?: string | null;
+}
+
+/**
+ * O evento mostra que o pedido do próprio ajudante foi respondido? Enquanto espera, ainda chegam o fim das outras
+ * ferramentas que ele usava em paralelo e o começo, atrasado, da que pediu a aprovação.
+ */
+function isAnswer({ event, toolName }: ClaudeEvent, request: Session, t: number): boolean {
+  if (event === "PreToolUse") return t - request.since >= LATE_EVENT_MS;
+  return toolName === null || request.askedTool === null || toolName === request.askedTool;
+}
+
+/** O ajudante de uma sessão. O Rust tira as quebras de linha dos nomes: não há como confundir com outra sessão. */
+const helperKey = (session: string, agentId: string): string => `${session}\n${agentId}`;
+/** A chave do pedido sem dono de uma sessão. */
+const unownedKey = (session: string): string => helperKey(session, "");
+
 export class PetMachine {
   private options: PetOptions;
+  /** As sessões do Claude Code e, com a chave do ajudante, os pedidos que os ajudantes fizeram ao usuário. */
   private readonly sessions = new Map<string, Session>();
+  private readonly roster: HelperRoster;
   private seq = 0;
   /** Quando cada sessão encerrada há pouco acabou: um evento atrasado não pode recriá-la. */
   private readonly endedAt = new Map<string, number>();
@@ -364,23 +418,29 @@ export class PetMachine {
     private readonly now: () => number,
   ) {
     this.options = { ...DEFAULT_OPTIONS, ...options };
+    this.roster = new HelperRoster({
+      staleMs: this.options.staleHelperMs,
+      lateMs: LATE_EVENT_MS,
+      isWaiting: (id) => this.sessions.get(id)?.state === "lampada",
+    });
     this.restBase = now();
     this.shown = this.view();
   }
 
   /** Aplica o evento. Devolve null quando é ignorado ou quando nada muda na exibição. */
   handle(ev: ClaudeEvent): Output | null {
-    const key = ev.sessionId || DEFAULT_SESSION;
+    const session = ev.sessionId || DEFAULT_SESSION;
+    const agentId = ev.agentId ?? null;
     const t = this.now();
     this.forgetEnded(t);
-    if (CLOSING_EVENTS.has(ev.event) && this.endedAt.has(key)) return null;
-    const effect = effectFor(ev, this.sessions.get(key), t, this.options.longTurnMs);
-    if (effect === null) return null;
+    if (this.endedAt.has(session) && (agentId !== null || CLOSING_EVENTS.has(ev.event))) return null;
 
     const wasAsleep = isAsleep(this.view().state);
+    const change = agentId === null ? this.mainChange(ev, session, t) : this.helperChange(ev, session, agentId, t);
+    if (change === null) return null;
     this.restMessage = null;
     this.restBase = t;
-    const intro = this.apply(key, effect, t, ev.project ?? null);
+    const intro = this.apply(change, t);
     this.pruneSessions(t);
 
     const next = this.view();
@@ -393,6 +453,11 @@ export class PetMachine {
     const unchanged = shownIntro === null && sameView(next, this.shown);
     this.shown = next;
     return unchanged ? null : { ...next, intro: shownIntro };
+  }
+
+  /** Os agentes que estão trabalhando, em todas as sessões, por ordem de chegada. */
+  helpers(): Helper[] {
+    return this.roster.working(this.now());
   }
 
   /**
@@ -437,6 +502,7 @@ export class PetMachine {
     this.offlineReason = reason;
     if (reason !== null) {
       this.sessions.clear();
+      this.roster.clear();
       this.lastMessage = null;
     }
     if (isBack) {
@@ -474,7 +540,95 @@ export class PetMachine {
     return { ...this.view(), intro: null };
   }
 
-  private apply(key: string, effect: Effect, t: number, project: string | null): AnimName | null {
+  /** Evento da conversa principal. */
+  private mainChange(ev: ClaudeEvent, session: string, t: number): Change | null {
+    if (ev.event === "Notification") return this.notificationChange(ev, session, unownedKey(session), t);
+    const prev = this.sessions.get(session);
+    const effect = effectFor(ev, prev, t, this.options.longTurnMs);
+    if (effect === null) return null;
+    this.sessions.delete(unownedKey(session));
+    this.settleHelpers(ev.event, session, prev, t);
+    return { key: session, effect, project: ev.project ?? null };
+  }
+
+  /** Um aviso vale para o pedido que estiver aceso, do Claude ou de um ajudante; `requestKey`: onde acender um novo. */
+  private notificationChange(ev: ClaudeEvent, session: string, requestKey: string, t: number): Change | null {
+    const main = this.sessions.get(session);
+    const effect = effectFor(ev, this.pendingRequest(session, ev.notificationType) ?? main, t, this.options.longTurnMs);
+    if (effect === null) return null;
+    const isRequest = effect.kind === "set" && UNOWNED_NOTIFICATIONS.has(ev.notificationType);
+    return { key: isRequest ? requestKey : session, effect, project: ev.project ?? main?.project ?? null };
+  }
+
+  /** O que o evento principal diz dos ajudantes: um pedido novo ou uma interrupção responde ao que eles pediam. */
+  private settleHelpers(event: string, session: string, prev: Session | undefined, t: number): void {
+    const restarts = event === "SessionStart" && !isCompacting(prev);
+    if (event === "Interrupt") this.roster.interrupt(session, t);
+    else if (restarts) this.roster.forget(session);
+    if (restarts || event === "Interrupt" || event === "UserPromptSubmit") this.dropRequests(session);
+  }
+
+  /** Evento de um ajudante. O pedido dele tem uma lâmpada própria, que só ele (ou o usuário) apaga. */
+  private helperChange(ev: ClaudeEvent, session: string, agentId: string, t: number): Change | null {
+    const key = helperKey(session, agentId);
+    const prev = this.sessions.get(session);
+    // O agente pode trabalhar numa cópia do projeto, em outra pasta: a janela a trazer é a da sessão.
+    const project = prev?.project ?? ev.project ?? null;
+    const known = this.trackHelper(ev, session, key, t);
+    if (ev.event === "Notification") {
+      const change = this.notificationChange(ev, session, key, t);
+      return change && { ...change, project };
+    }
+    if (ev.event === "PermissionRequest") {
+      return { key, effect: attention(permissionMessage(ev.toolName, ev.detail)), project, askedTool: ev.toolName };
+    }
+    const answered = this.answerRequests(ev, session, key, t);
+    const othersWorking = this.roster.working(t, session).length > 0;
+    const effect = helperEffect(ev.event, prev, known || answered, othersWorking);
+    return effect === null ? null : { key: session, effect, project };
+  }
+
+  /** true se o ajudante é conhecido (os agentes internos do Claude Code acabam sem ter avisado o começo). */
+  private trackHelper(ev: ClaudeEvent, session: string, id: string, t: number): boolean {
+    switch (ev.event) {
+      case "SubagentStart":
+        return this.roster.start(id, session, t);
+      case "SubagentStop":
+        return this.roster.stop(id, t);
+      case "PreToolUse":
+        return this.roster.signal(id, t, ev.toolName);
+      default:
+        return this.roster.signal(id, t);
+    }
+  }
+
+  /** Apaga o pedido do ajudante, se o evento o responde, e o que não tem dono. true se apagou algum. */
+  private answerRequests(ev: ClaudeEvent, session: string, key: string, t: number): boolean {
+    const request = this.sessions.get(key);
+    const unowned = this.sessions.delete(unownedKey(session));
+    if (request === undefined || !isAnswer(ev, request, t)) return unowned;
+    return this.sessions.delete(key);
+  }
+
+  /**
+   * O pedido da sessão a que um aviso se refere: o do Claude ou o de um ajudante dela. O `idle_prompt` é sempre
+   * do Claude, que terminou: o pedido de um ajudante que o usuário já viu não o silencia.
+   */
+  private pendingRequest(session: string, notificationType: string | null): Session | undefined {
+    const main = this.sessions.get(session);
+    if (main?.state === "lampada") return main;
+    const isHelpers = ([key, request]: [string, Session]): boolean =>
+      key.startsWith(helperKey(session, "")) && !(request.acknowledged && notificationType === "idle_prompt");
+    return [...this.sessions].find(isHelpers)?.[1];
+  }
+
+  private dropRequests(session: string): void {
+    for (const key of this.sessions.keys()) {
+      if (key.startsWith(helperKey(session, ""))) this.sessions.delete(key);
+    }
+  }
+
+  private apply({ key, effect, project, askedTool = null }: Change, t: number): AnimName | null {
     const prev = this.sessions.get(key);
     switch (effect.kind) {
       case "end":
@@ -502,6 +656,7 @@ export class PetMachine {
           turnStartedAt: turnStart(effect, prev, t),
           failures: effect.failures ?? (TURN_ENDED.has(effect.state) ? 0 : (prev?.failures ?? 0)),
           acknowledged: false,
+          askedTool,
         });
         return effect.intro;
     }
@@ -527,6 +682,8 @@ export class PetMachine {
   private endSession(key: string, t: number): AnimName | null {
     this.endedAt.set(key, t);
     this.sessions.delete(key);
+    this.dropRequests(key);
+    this.roster.forget(key);
     if (this.sessions.size > 0) return null;
     // Sem sessões: dorme na hora, com o "Tchau!" no balão por `goodbyeMs`.
     this.restBase = t - this.options.sleepAfterMs;
@@ -572,7 +729,7 @@ export class PetMachine {
   private withSleep(idle: View, t: number): View {
     const { sleepAfterMs, goodbyeMs } = this.options;
     const resting = t - this.restBase;
-    if (resting < sleepAfterMs) return idle;
+    if (resting < sleepAfterMs || this.roster.working(t).length > 0) return idle;
     const goodbye = this.sessions.size === 0 && resting < sleepAfterMs + goodbyeMs;
     return { state: "dormindo", anim: "dormindo", message: goodbye ? this.restMessage : null };
   }
@@ -591,6 +748,7 @@ function newSession(t: number): Session {
     turnStartedAt: null,
     failures: 0,
     acknowledged: false,
+    askedTool: null,
   };
 }
 

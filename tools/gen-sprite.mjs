@@ -16,9 +16,11 @@ const TAMANHO_ICONE = 1024;
 
 // ---------- Paleta (fixa e curta) ----------
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-// CORPO e SOMBRA são trocados pela cor escolhida no menu (src/palette.ts): mudar aqui exige mudar lá.
+// CORPO, SOMBRA e CORPO_CLARO (os ajudantes) são trocados pela cor escolhida no menu (src/palette.ts):
+// mudar aqui exige mudar lá.
 const CORPO = hex('#D97757');
 const SOMBRA = hex('#B5573A');
+const CORPO_CLARO = hex('#E4A089');
 const CONTORNO = hex('#3A1F14');
 const OLHO = hex('#140D0B');
 const BRANCO = hex('#FFFFFF');
@@ -646,6 +648,144 @@ const OBJETOS = [
   objeto('tomada', 15, 19, [1000], desenharTomada),
 ];
 
+// ---------- Ajudantes (skins/_comum) ----------
+// Um pet pequeno para cada agente que o Claude chama: 24×24, com o mesmo tamanho de pixel do corpo, num tom mais claro.
+// Cada tag é o que ele está fazendo; quem o leva até o lugar é o app (src/helperCrew.ts). Movimentos lentos e de 1 px.
+const TAMANHO_AJUDANTE = 24;
+const caixa = (c, x, y, w, h, cor) => retangulo(c, x, y, x + w - 1, y + h - 1, cor);
+
+const OLHOS_AJUDANTE = {
+  aberto: (c, x, y) => caixa(c, x, y, 1, 2, OLHO),
+  piscando: (c, x, y) => pixel(c, x, y + 1, OLHO),
+  feliz: (c, x, y) => pontos(c, [[-1, 1], [0, 0], [1, 1]], OLHO, [x, y]),
+};
+
+const POSE_AJUDANTE = {
+  dx: 0,
+  pernas: [3, 3, 3, 3],
+  olhos: 'aberto',
+  olhar: [0, 0],
+  bracoE: 0, // quanto o braço desce
+  bracoD: 0,
+  aceno: null, // altura da mão erguida (null: braço em repouso)
+};
+
+function desenharAjudante(c, pose, desenharObjeto = () => {}) {
+  const p = { ...POSE_AJUDANTE, ...pose };
+  c.dx = p.dx;
+  [6, 9, 13, 16].forEach((x, i) => caixa(c, x, 19, 1, p.pernas[i], CORPO_CLARO));
+  caixa(c, 6, 11, 11, 8, CORPO_CLARO);
+  caixa(c, 4, 14 + p.bracoE, 2, 2, CORPO_CLARO);
+  if (p.aceno === null) caixa(c, 17, 14 + p.bracoD, 2, 2, CORPO_CLARO);
+  else caixa(c, 17, 11 - p.aceno, 2, 4 + p.aceno, CORPO_CLARO);
+  for (const x of [8, 14]) OLHOS_AJUDANTE[p.olhos](c, x + p.olhar[0], 12 + p.olhar[1]);
+  desenharObjeto(c);
+}
+
+// Notebook 13 de largura: os olhos e os braços ficam à mostra. `altura` da tampa: 4 é aberto.
+function notebookPequeno(tela, linhas = [], altura = 4) {
+  return (c) => {
+    const topo = 19 - altura;
+    caixa(c, 6, topo - 1, 11, altura + 1, CONTORNO);
+    caixa(c, 5, 18, 13, 4, CONTORNO);
+    caixa(c, 7, topo, 9, altura, CINZA);
+    if (altura > 1) caixa(c, 8, topo + 1, 7, altura - 1, tela);
+    caixa(c, 6, 19, 11, 1, BRANCO);
+    caixa(c, 6, 20, 11, 1, CINZA);
+    linhas.forEach(([recuo, tamanho, cor], i) => caixa(c, 8 + recuo, topo + 1 + i * 2, tamanho, 1, cor));
+  };
+}
+
+// Lente de 5×5 com contorno e cabo na mão direita.
+function lupaPequena(dx) {
+  const x = 17 + dx;
+  const disco = (c, x0, y0, n, cor) => {
+    caixa(c, x0 + 1, y0, n - 2, n, cor);
+    caixa(c, x0, y0 + 1, n, n - 2, cor);
+  };
+  return (c) => {
+    caixa(c, x - 1, 13, 3, 5, CONTORNO);
+    disco(c, x, 6, 7, CONTORNO);
+    disco(c, x + 1, 7, 5, CINZA);
+    caixa(c, x + 2, 8, 3, 3, BRANCO);
+    pixel(c, x + 2, 8, CINZA);
+    caixa(c, x, 14, 1, 3, MARROM);
+    caixa(c, x + 1, 12, 1, 2, MARROM);
+  };
+}
+
+const ajudante = (duracao, pose = {}, objetoNaMao = undefined) => ({ duracao, desenhar: (c) => desenharAjudante(c, pose, objetoNaMao) });
+
+// O último quadro termina com uma piscada.
+function piscandoNoFim(quadros, duracao, montar) {
+  const passos = Array.from({ length: quadros }, (_, i) => i);
+  const ultimo = quadros - 1;
+  return [...passos.map((i) => montar(i, i === ultimo ? duracao - 130 : duracao, 'aberto')), montar(ultimo, 130, 'piscando')];
+}
+
+// Digitar: um braço de cada vez, e as duas linhas vão crescendo.
+function ajudanteNoNotebook(tela, primeira, segunda) {
+  return piscandoNoFim(8, 450, (i, duracao, olhos) => {
+    const largura = 1 + (i % 4);
+    const linhas = i < 4 ? [primeira(largura)] : [primeira(4), segunda(largura)];
+    return ajudante(duracao, { olhos, bracoE: i % 2, bracoD: 1 - (i % 2) }, notebookPequeno(tela, linhas));
+  });
+}
+
+const andando = (direcao) => [[2, 3, 2, 3], [3, 2, 3, 2]].map((pernas) => ajudante(170, { pernas, olhar: [direcao, 0] }));
+
+// Balõezinhos de pensamento que surgem um a um sobre a cabeça.
+const pensamento = (quantidade) => (c) => {
+  for (let i = 0; i < quantidade; i++) {
+    caixa(c, 7 + i * 4, 6, 3, 3, CONTORNO);
+    pixel(c, 8 + i * 4, 7, BRANCO);
+  }
+};
+
+// Os ajudantes que não couberam: "+1" a "+9", 13×9.
+const ALGARISMOS = {
+  '+': ['000', '010', '111', '010', '000'],
+  1: ['010', '110', '010', '010', '111'],
+  2: ['111', '001', '111', '100', '111'],
+  3: ['111', '001', '111', '001', '111'],
+  4: ['101', '101', '111', '001', '001'],
+  5: ['111', '100', '111', '001', '111'],
+  6: ['111', '100', '111', '101', '111'],
+  7: ['111', '001', '001', '001', '001'],
+  8: ['111', '101', '111', '101', '111'],
+  9: ['111', '101', '111', '001', '111'],
+};
+
+function desenharExtras(c, passo) {
+  caixa(c, 1, 1, 11, 7, BRANCO);
+  caixa(c, 0, 2, 13, 5, BRANCO);
+  [['+', 2], [passo + 1, 7]].forEach(([sinal, x]) => {
+    ALGARISMOS[sinal].forEach((linhaDoSinal, y) => {
+      [...linhaDoSinal].forEach((aceso, i) => aceso === '1' && pixel(c, x + i, 2 + y, CONTORNO));
+    });
+  });
+}
+
+const AJUDANTES = [
+  { tag: 'ajudante_indo_esquerda', quadros: andando(-1) },
+  { tag: 'ajudante_indo_direita', quadros: andando(1) },
+  { tag: 'ajudante_acenando', quadros: [2, 0].map((aceno) => ajudante(220, { olhos: 'feliz', aceno })) },
+  { tag: 'ajudante_abrindo', quadros: [1, 2].map((altura) => ajudante(120, {}, notebookPequeno(TELA_APAGADA, [], altura))) },
+  { tag: 'ajudante_escrevendo', quadros: ajudanteNoNotebook(BRANCO, (n) => [0, Math.min(n + 2, 5), CORPO], (n) => [1, n + 1, CINZA]) },
+  { tag: 'ajudante_comando', quadros: ajudanteNoNotebook(OLHO, (n) => [1, n, CORPO], (n) => [1, n, CINZA]) },
+  {
+    tag: 'ajudante_procurando',
+    // Um pixel para a esquerda, para a lente caber no quadro quando ela vai para a direita.
+    quadros: piscandoNoFim(4, 900, (i, duracao, olhos) => {
+      const dx = [0, 1, 0, -1][i];
+      return ajudante(duracao, { dx: -1, olhos, olhar: [dx < 0 ? 0 : 1, 0] }, lupaPequena(dx));
+    }),
+  },
+  { tag: 'ajudante_pensando', quadros: piscandoNoFim(4, 700, (i, duracao, olhos) => ajudante(duracao, { olhos, olhar: [0, -1] }, pensamento(i))) },
+]
+  .map((animacao) => ({ ...animacao, largura: TAMANHO_AJUDANTE, altura: TAMANHO_AJUDANTE }))
+  .concat(objeto('ajudantes_extras', 13, 9, Array(9).fill(1000), desenharExtras));
+
 // ---------- Onde cada objeto aparece ----------
 // O deslocamento leva a âncora (centro da base do quadro) para `ponto + deslocamento`.
 // O notebook fica em frente ao corpo, no chão, centrado: cobre a barriga e as pernas, nunca os olhos.
@@ -885,7 +1025,7 @@ gravar(join(PASTA_SKIN, 'sheet.png'), codificarPng(folhaCorpo.folha));
 gravar(join(PASTA_SKIN, 'sheet.json'), json(folhaCorpo.json));
 gravar(join(PASTA_SKIN, 'skin.json'), json(SKIN));
 
-const folhaObjetos = montarFolha(objetosRenderizados);
+const folhaObjetos = montarFolha([...objetosRenderizados, ...renderizar(AJUDANTES)]);
 gravar(join(PASTA_COMUM, 'sheet.png'), codificarPng(folhaObjetos.folha));
 gravar(join(PASTA_COMUM, 'sheet.json'), json(folhaObjetos.json));
 gravar(join(PASTA_COMUM, 'objetos.json'), json(objetosJson));

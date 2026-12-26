@@ -2,12 +2,14 @@
 // O canvas tem o tamanho do layout em pixels da skin; o CSS o amplia na escala, com image-rendering: pixelated.
 // A lógica de "qual quadro e quando" fica em FramePlayer (sem DOM): um único
 // setTimeout pendente por vez, e nenhum quando não há o que animar. O PropTransition usa mais um, só
-// enquanto o notebook abre ou fecha.
+// enquanto o notebook abre ou fecha, e o HelperCrew outro, só enquanto há ajudantes.
 
+import { type CrewStage, HELPER_TAGS, HelperCrew } from "./helperCrew";
+import type { Helper } from "./helpers";
 import { buildMasks, type FrameMask } from "./hitmask";
 import type { Point } from "./json";
 import { bodyPixel, type PetLayout } from "./layout";
-import { anchorPoint, HELPERS_ANIM, objectRect, type OverlayObject } from "./overlays";
+import { anchorPoint, objectRect, type OverlayObject } from "./overlays";
 import { type BodyColor, ORIGINAL_COLOR, recolor } from "./palette";
 import { type OpeningProp, PropTransition } from "./propTransition";
 import { type CommonObjects, framesFor, type LoadedSkin, type SheetFrame } from "./skin";
@@ -158,6 +160,18 @@ function openingProp(common: CommonObjects | null, anim: AnimName): OpeningProp 
   return null;
 }
 
+/** Os lugares e a arte dos ajudantes; null (e eles não aparecem) se o `_comum` não a tem. `report`: a skin é nova. */
+function crewStage(common: CommonObjects | null, layout: PetLayout, report: boolean): CrewStage | null {
+  if (common === null) return null;
+  const missing = HELPER_TAGS.filter((tag) => !common.animations.has(tag));
+  if (missing.length > 0) {
+    const tags = missing.join(", ");
+    if (report) console.error(`[ClaudePet] O _comum não tem a arte dos ajudantes, e eles não vão aparecer. Faltam: ${tags}.`);
+    return null;
+  }
+  return { slots: layout.helperSlots, home: layout.helperHome, framesOf: (tag) => common.animations.get(tag) };
+}
+
 /** Uma skin pronta para tocar: layout, escala, imagens na cor escolhida, máscaras e o player dela. */
 interface Stage {
   skin: LoadedSkin;
@@ -180,13 +194,14 @@ export class Sprite {
   /** null até a primeira skin carregar: as chamadas de tocar só guardam o pedido. */
   private stage: Stage | null = null;
   private loopAnim: AnimName = "ocioso";
-  /** Animação lógica em cena (a intro enquanto ela toca): decide objetos e ajudantes. */
+  /** Animação lógica em cena (a intro enquanto ela toca): decide os objetos. */
   private shownAnim: AnimName = "ocioso";
   private introActive = false;
   private drawn: DrawnFrame | null = null;
   private reducedMotion = false;
   private frameListener: (() => void) | null = null;
   private readonly prop = new PropTransition(browserScheduler, () => this.redraw());
+  private readonly crew = new HelperCrew(browserScheduler, () => performance.now(), () => this.redraw());
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d");
@@ -217,7 +232,13 @@ export class Sprite {
     this.drawn = null;
     this.introActive = false;
     this.prop.show(openingProp(skin.common, this.loopAnim), true);
+    this.crew.setStage(crewStage(skin.common, layout, !sameSkin));
     this.play(this.loopAnim);
+  }
+
+  /** Os agentes que estão trabalhando: cada um é um pet pequeno. `animated: false`: aparecem e somem no lugar. */
+  setHelpers(helpers: readonly Helper[], animated: boolean): void {
+    this.crew.setHelpers(helpers, animated);
   }
 
   /** Toca em loop, interrompendo uma intro em andamento. */
@@ -249,10 +270,11 @@ export class Sprite {
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
+    this.crew.setReducedMotion(reduced);
     if (this.stage === null) return;
     this.stage.player.setReducedMotion(reduced);
-    if (!reduced) return;
-    this.prop.show(openingProp(this.stage.skin.common, this.shownAnim), true); // conclui uma transição pela metade
+    // Conclui uma transição pela metade.
+    if (reduced) this.prop.show(openingProp(this.stage.skin.common, this.shownAnim), true);
     this.redraw();
   }
 
@@ -312,7 +334,7 @@ export class Sprite {
     if (stage === null) return;
     const { layout } = stage;
     this.ctx.clearRect(0, 0, layout.width, layout.height);
-    if (this.shownAnim === HELPERS_ANIM) this.drawHelpers(stage, index);
+    this.drawHelpers(stage);
     this.ctx.drawImage(stage.bodyImage, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
     this.drawObjects(stage, index);
     this.drawn = { frame, index };
@@ -339,13 +361,11 @@ export class Sprite {
     this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, layout.body[0] + rect.x, layout.body[1] + rect.y, frame.w, frame.h);
   }
 
-  /** Cópias do corpo em metade da escala (a tag de `trabalhando`), cada uma meio quadro adiante. */
-  private drawHelpers({ skin, layout, bodyImage }: Stage, index: number): void {
-    const { frames } = framesFor(skin, "trabalhando");
-    layout.helperSlots.forEach((slot, slotIndex) => {
-      const frame = frames[(index + slotIndex) % frames.length];
-      if (frame === undefined) return;
-      this.ctx.drawImage(bodyImage, frame.x, frame.y, frame.w, frame.h, slot.x, slot.y, slot.w, slot.h);
-    });
+  /** Os ajudantes, atrás do corpo: é de lá que eles saem. */
+  private drawHelpers({ objectsImage }: Stage): void {
+    if (objectsImage === null) return;
+    for (const { frame, x, y } of this.crew.placed()) {
+      this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, x, y, frame.w, frame.h);
+    }
   }
 }

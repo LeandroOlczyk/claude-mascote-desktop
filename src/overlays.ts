@@ -36,10 +36,10 @@ export type OverlayTable = ReadonlyMap<AnimName, readonly OverlayObject[]>;
 /** Limite do deslocamento de um objeto, em pixels da skin, para cada lado. */
 export const MAX_OFFSET = 256;
 
-/** Máximo de ajudantes (cópias do corpo em metade da escala). */
+/** Quantos ajudantes cabem ao lado do mascote. */
 export const MAX_HELPERS = 3;
-/** Em que animação os ajudantes aparecem. */
-export const HELPERS_ANIM: AnimName = "ajudantes";
+/** Quadro de um ajudante na arte de `_comum`. */
+const HELPER_SIZE: Size = { w: 24, h: 24 };
 
 function parseAnchor(value: unknown, where: string): AnchorPoint {
   if (value === "cabeca" || value === "mao") return value;
@@ -95,21 +95,19 @@ export function largestFrame(frames: readonly SheetFrame[]): Size {
 
 export type HelperSide = "left" | "right";
 
-/** Quadro dos ajudantes: metade do quadro do corpo. */
-export function helperSize(body: Size): Size {
-  return { w: Math.floor(body.w / 2), h: Math.floor(body.h / 2) };
-}
-
-/** Retângulos dos ajudantes ao lado do corpo, que ocupa (0, 0, body.w, body.h), com os pés na mesma linha. */
-export function helperRects(body: Size, count: number, side: HelperSide): Rect[] {
-  const size = helperSize(body);
-  const total = Math.max(0, Math.min(MAX_HELPERS, Math.floor(count)));
-  return Array.from({ length: total }, (_unused, index) => ({
-    ...size,
-    x: side === "left" ? -(index + 1) * size.w : body.w + index * size.w,
-    y: body.h - size.h,
+/** Os lugares dos ajudantes ao lado do corpo, que ocupa (0, 0, body.w, body.h), com os pés na mesma linha. */
+export function helperRects(body: Size, side: HelperSide): Rect[] {
+  const { w, h } = HELPER_SIZE;
+  return Array.from({ length: MAX_HELPERS }, (_unused, index) => ({
+    w,
+    h,
+    x: side === "left" ? -(index + 1) * w : body.w + index * w,
+    y: body.h - h,
   }));
 }
+
+/** O x em que um ajudante fica escondido atrás do meio do corpo. */
+export const helperHome = (bodyX: number, bodyWidth: number): number => bodyX + Math.floor((bodyWidth - HELPER_SIZE.w) / 2);
 
 /** Objetos de uma animação com o retângulo de cada um, usando o maior quadro da tag. */
 export function overlayRects(

@@ -41,6 +41,8 @@ interface Shown {
 
 let clock: number;
 let calls: string[];
+/** O que foi pedido por último: as atividades dos ajudantes e se eles andam. */
+let helpers: { activities: string[]; animated: boolean };
 let bubbles: Shown[];
 let scheduler: FakeScheduler;
 let focus: ReturnType<typeof vi.fn<(project: string | null) => Promise<boolean>>>;
@@ -51,6 +53,7 @@ const view: PetView = {
   play: (anim) => calls.push(`play:${anim}`),
   setLoop: (anim) => calls.push(`loop:${anim}`),
   playIntro: (intro, then) => calls.push(`intro:${intro}>${then}`),
+  setHelpers: (list, animated) => (helpers = { activities: list.map(({ activity }) => activity), animated }),
 };
 const bubble: BubbleView = { show: (message, options) => bubbles.push({ message, options }) };
 
@@ -364,6 +367,59 @@ describe("minutos até dormir", () => {
     clock += 60_000;
     pet.setSleepMinutes(1);
     expect(calls).toEqual(["play:dormindo"]);
+  });
+});
+
+describe("ajudantes", () => {
+  const start = (agentId: string) => pet.handleEvent(event("SubagentStart", { agentId }));
+
+  it("seguem os agentes, mesmo quando o evento não muda o mascote", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Agent" }));
+    start("a");
+    expect(helpers).toEqual({ activities: ["pensando"], animated: true });
+    calls.length = 0;
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", agentId: "a" }));
+    expect(calls).toEqual([]);
+    expect(helpers.activities).toEqual(["comando"]);
+    pet.handleEvent(event("SubagentStop", { agentId: "a" }));
+    expect(helpers.activities).toEqual([]);
+  });
+
+  it("quem some sem avisar sai no tick, e perder a ligação leva todos", () => {
+    start("a");
+    clock += 10 * 60_000;
+    pet.tick();
+    expect(helpers.activities).toEqual([]);
+    start("b");
+    pet.setConnection("Estou desligado");
+    expect(helpers.activities).toEqual([]);
+  });
+
+  it("no Não perturbe não andam nem acenam", () => {
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    start("a");
+    expect(helpers).toEqual({ activities: ["pensando"], animated: false });
+  });
+
+  it("na demonstração aparecem três na etapa deles, ou os de verdade se houver", () => {
+    const goToHelpers = () => {
+      pet.startCatalog();
+      for (let i = 0; i < ANIM_CATALOG.indexOf("ajudantes"); i++) scheduler.fire();
+    };
+    goToHelpers();
+    expect(helpers).toEqual({ activities: ["escrevendo", "procurando", "comando"], animated: false });
+    scheduler.fire();
+    expect(helpers).toEqual({ activities: [], animated: true });
+    start("a");
+    goToHelpers();
+    expect(helpers.activities).toEqual(["pensando"]);
+  });
+
+  it("um clique na etapa deles leva a demonstração embora", () => {
+    pet.startCatalog();
+    for (let i = 0; i < ANIM_CATALOG.indexOf("ajudantes"); i++) scheduler.fire();
+    pet.click();
+    expect(helpers.activities).toEqual([]);
   });
 });
 
