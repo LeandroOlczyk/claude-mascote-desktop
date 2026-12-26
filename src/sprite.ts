@@ -2,17 +2,17 @@
 // O canvas tem o tamanho do layout em pixels da skin; o CSS o amplia na escala, com image-rendering: pixelated.
 // A lógica de "qual quadro e quando" fica em FramePlayer (sem DOM): um único
 // setTimeout pendente por vez, e nenhum quando não há o que animar. O PropTransition usa mais um, só
-// enquanto o notebook abre ou fecha, e o HelperCrew outro, só enquanto há ajudantes.
+// enquanto o notebook abre ou fecha, o HelperCrew outro, só enquanto há ajudantes, e a bandeirinha outro, só ao subir.
 
 import { type CrewStage, HELPER_TAGS, HelperCrew } from "./helperCrew";
 import type { Helper } from "./helpers";
 import { buildMasks, type FrameMask } from "./hitmask";
 import type { Point } from "./json";
-import { bodyPixel, type PetLayout } from "./layout";
+import { bodyPixel, FLAG_RISING_TAG, FLAG_TAG, type PetLayout } from "./layout";
 import { anchorPoint, objectRect, type OverlayObject } from "./overlays";
 import { type BodyColor, ORIGINAL_COLOR, recolor } from "./palette";
 import { type OpeningProp, PropTransition } from "./propTransition";
-import { type CommonObjects, framesFor, type LoadedSkin, type SheetFrame } from "./skin";
+import { type Animations, type CommonObjects, framesFor, type LoadedSkin, type SheetFrame } from "./skin";
 import type { AnimName } from "./stateMachine";
 
 export interface Scheduler {
@@ -109,6 +109,9 @@ export class FramePlayer {
   }
 }
 
+/** Um quadro da subida da bandeirinha sem duração própria. */
+const FLAG_FRAME_MS = 140;
+
 export const browserScheduler: Scheduler = {
   setTimeout: (callback, ms) => window.setTimeout(callback, ms),
   clearTimeout: (handle) => window.clearTimeout(handle),
@@ -140,11 +143,20 @@ function paint(image: HTMLImageElement, color: BodyColor): CanvasImageSource {
   }
 }
 
-/** Lê a planilha uma vez e monta a máscara de cada quadro. null se o WebView não deixar ler os pixels. */
-function readMasks(skin: LoadedSkin): Map<SheetFrame, FrameMask> | null {
+/**
+ * Lê as planilhas uma vez e monta a máscara de cada quadro clicável: os do corpo e os da bandeirinha.
+ * null se o WebView não deixar ler os pixels.
+ */
+function readMasks({ image, animations, common }: LoadedSkin): Map<SheetFrame, FrameMask> | null {
+  const read = (from: HTMLImageElement, clickable: Animations): Map<SheetFrame, FrameMask> => {
+    const { data, width } = readPixels(from).pixels;
+    return buildMasks(data, width, clickable);
+  };
   try {
-    const { data, width } = readPixels(skin.image).pixels;
-    return buildMasks(data, width, skin.animations);
+    const masks = read(image, animations);
+    if (common === null) return masks;
+    const flag = new Map([...common.animations].filter(([tag]) => tag === FLAG_TAG || tag === FLAG_RISING_TAG));
+    return new Map([...masks, ...read(common.image, flag)]);
   } catch (error) {
     console.error("[ClaudePet] Não consegui montar a máscara de cliques; o clique vale no quadro inteiro.", error);
     return null;
@@ -202,6 +214,10 @@ export class Sprite {
   private frameListener: (() => void) | null = null;
   private readonly prop = new PropTransition(browserScheduler, () => this.redraw());
   private readonly crew = new HelperCrew(browserScheduler, () => performance.now(), () => this.redraw());
+  private flagUp = false;
+  /** Toca a subida da bandeirinha; `flagFrame` é o que está na tela. */
+  private flagPlayer: FramePlayer | null = null;
+  private flagFrame: SheetFrame | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d");
@@ -233,12 +249,21 @@ export class Sprite {
     this.introActive = false;
     this.prop.show(openingProp(skin.common, this.loopAnim), true);
     this.crew.setStage(crewStage(skin.common, layout, !sameSkin));
+    this.drawFlagOf(skin.common, false);
     this.play(this.loopAnim);
   }
 
   /** Os agentes que estão trabalhando: cada um é um pet pequeno. `animated: false`: aparecem e somem no lugar. */
   setHelpers(helpers: readonly Helper[], animated: boolean): void {
     this.crew.setHelpers(helpers, animated);
+  }
+
+  /** A bandeirinha de tarefa pronta: sobe uma vez e fica parada. `animated: false`: já aparece erguida. */
+  setFlag(up: boolean, animated: boolean): void {
+    if (up === this.flagUp) return;
+    this.flagUp = up;
+    this.drawFlagOf(this.stage?.skin.common ?? null, animated && !this.reducedMotion);
+    this.redraw();
   }
 
   /** Toca em loop, interrompendo uma intro em andamento. */
@@ -283,15 +308,19 @@ export class Sprite {
     this.frameListener = listener;
   }
 
-  /** true se o ponto da janela (px lógicos) está sobre um pixel não transparente do corpo. */
+  /** true se o ponto da janela (px lógicos) está sobre um pixel não transparente do corpo ou da bandeirinha. */
   hitTest(x: number, y: number): boolean {
-    const { stage, drawn } = this;
+    const { stage, drawn, flagFrame } = this;
     if (stage === null || drawn === null) return false;
-    const origin = this.canvasOrigin();
-    const [px, py] = bodyPixel([x, y], origin, stage.scale, stage.layout.body);
-    const mask = stage.masks?.get(drawn.frame);
-    if (mask !== undefined) return mask.hit(px, py);
-    return px >= 0 && py >= 0 && px < drawn.frame.w && py < drawn.frame.h;
+    const canvas = this.canvasOrigin();
+    const isOver = (frame: SheetFrame, origin: Point): boolean => {
+      const [px, py] = bodyPixel([x, y], canvas, stage.scale, origin);
+      const mask = stage.masks?.get(frame);
+      if (mask !== undefined) return mask.hit(px, py);
+      return px >= 0 && py >= 0 && px < frame.w && py < frame.h;
+    };
+    const { body, flag } = stage.layout;
+    return isOver(drawn.frame, body) || (flagFrame !== null && flag !== null && isOver(flagFrame, [flag.x, flag.y]));
   }
 
   /** Centro do corpo em pixels lógicos da janela; null sem skin. */
@@ -334,6 +363,7 @@ export class Sprite {
     if (stage === null) return;
     const { layout } = stage;
     this.ctx.clearRect(0, 0, layout.width, layout.height);
+    this.drawFlag(stage);
     this.drawHelpers(stage);
     this.ctx.drawImage(stage.bodyImage, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
     this.drawObjects(stage, index);
@@ -359,6 +389,34 @@ export class Sprite {
     if (objectsImage === null) return;
     const rect = objectRect(anchorPoint(skin.config, object.ponto), object.deslocamento, { w: frame.w, h: frame.h });
     this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, layout.body[0] + rect.x, layout.body[1] + rect.y, frame.w, frame.h);
+  }
+
+  /** Prepara os quadros da bandeirinha com a arte da skin em cena. Quem chama redesenha. */
+  private drawFlagOf(common: CommonObjects | null, animated: boolean): void {
+    this.flagPlayer?.dispose();
+    this.flagPlayer = null;
+    this.flagFrame = null;
+    const still = common?.animations.get(FLAG_TAG);
+    if (!this.flagUp || still === undefined) return;
+    const player = new FramePlayer(
+      (frame) => {
+        this.flagFrame = frame;
+        this.redraw();
+      },
+      browserScheduler,
+      FLAG_FRAME_MS,
+    );
+    this.flagPlayer = player;
+    const rising = common?.animations.get(FLAG_RISING_TAG);
+    if (animated && rising !== undefined) player.once(FLAG_RISING_TAG, rising, () => player.loop(FLAG_TAG, still));
+    else player.loop(FLAG_TAG, still);
+  }
+
+  /** Atrás de tudo: os ajudantes passam na frente dela ao sair de trás do corpo. */
+  private drawFlag({ layout, objectsImage }: Stage): void {
+    const { flagFrame: frame } = this;
+    if (frame === null || layout.flag === null || objectsImage === null) return;
+    this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, layout.flag.x, layout.flag.y, frame.w, frame.h);
   }
 
   /** Os ajudantes, atrás do corpo: é de lá que eles saem. */

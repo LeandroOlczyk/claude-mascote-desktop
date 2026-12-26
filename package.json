@@ -1,7 +1,7 @@
 {
   "name": "claude-pet",
   "private": true,
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Mascote em pixel art que reage aos hooks do Claude Code",
   "type": "module",
   "scripts": {

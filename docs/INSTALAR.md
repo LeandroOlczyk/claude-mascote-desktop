@@ -37,6 +37,8 @@ Se não conseguir ligar ao Claude Code, o instalador avisa e termina mesmo assim
 ## Usar
 
 - **Um clique** no mascote: ele dá um pulinho e repete a última mensagem. Com a lâmpada acesa (o Claude esperando você), o clique apaga a lâmpada e traz para a frente a janela do Claude que está esperando. Ela só volta a acender com um pedido novo.
+- **O nome em cima da frase**: é o projeto (a pasta) da conversa que está chamando. "E mais 1 conversa esperando" quer dizer que há outra: cada clique traz a janela de uma.
+- **Bandeirinha quadriculada**: uma tarefa de 5 minutos ou mais acabou, e o balão diz quanto levou. Ela fica ali até você clicar (o clique traz a janela) ou fazer um pedido novo naquela conversa.
 - **Dois cliques** com ele dormindo: ele acorda.
 - **Cinza, com uma tomada solta**: ele está desligado do Claude Code. Um clique mostra o que fazer.
 - **Pets pequenos ao lado dele**: são os ajudantes que o Claude chamou, um para cada agente. Eles trabalham ali e vão embora quando terminam. Um "+2" quer dizer que há mais dois que não couberam.

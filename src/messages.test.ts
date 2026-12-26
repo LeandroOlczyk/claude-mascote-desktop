@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  durationText,
   failureMessage,
   helloMessage,
   notificationMessage,
   permissionMessage,
+  readySpeech,
   STUMBLE_MESSAGE,
   toolMessage,
 } from "./messages";
@@ -94,6 +96,23 @@ describe("outras frases", () => {
     expect(notificationMessage("elicitation_dialog")).toBe("Tenho uma pergunta para você");
     expect(notificationMessage(null)).toBe("Estou esperando você");
     expect(notificationMessage("auth_success")).toBeUndefined();
+  });
+
+  it.each([
+    [5 * 60_000, "5 min"],
+    [12 * 60_000 + 20_000, "12 min"],
+    [59 * 60_000 + 40_000, "1 h"],
+    [65 * 60_000, "1 h 05 min"],
+    [120 * 60_000, "2 h"],
+    [26 * 60 * 60_000 + 30 * 60_000, "26 h 30 min"],
+  ])("duração de %d ms → %s", (ms, text) => {
+    expect(durationText(ms)).toBe(text);
+  });
+
+  it("a tarefa pronta diz o projeto, o tempo e quantas outras há", () => {
+    expect(readySpeech("meu-app", 720_000, 0)).toEqual({ title: "meu-app", message: "Terminei! Levou 12 min" });
+    expect(readySpeech(null, 720_000, 1)).toEqual({ message: "Terminei! Levou 12 min", note: "E mais 1 tarefa pronta" });
+    expect(readySpeech(null, 720_000, 3).note).toBe("E mais 3 tarefas prontas");
   });
 
   it("saudação com e sem a pasta do projeto", () => {

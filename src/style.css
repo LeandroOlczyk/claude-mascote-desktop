@@ -71,11 +71,40 @@ body {
   display: none;
 }
 
+/* O balão tem até 4 linhas (BUBBLE_HEIGHT, em layout.ts): o projeto e a linha de baixo tiram uma cada. */
 .bubble__text {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
   overflow: hidden;
+}
+
+.bubble__title:not([hidden]) + .bubble__text {
+  -webkit-line-clamp: 3;
+}
+
+.bubble__text:has(+ .bubble__note:not([hidden])) {
+  -webkit-line-clamp: 2;
+}
+
+.bubble__title {
+  display: block;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bubble__note {
+  display: block;
+  margin-top: 3px;
+  color: #5f5a57;
+  font-size: 11.5px;
+}
+
+.bubble__title[hidden],
+.bubble__note[hidden] {
+  display: none;
 }
 
 /* Distância do sprite, do lado em que ele está. */

@@ -3,6 +3,7 @@
 
 import type { BubbleOptions } from "./bubble";
 import type { GazeAnim } from "./interaction";
+import type { Speech } from "./messages";
 import type { AnimName, Output } from "./stateMachine";
 
 export interface Prefs {
@@ -37,7 +38,7 @@ const SILENT: BubblePlan = { message: null, sticky: false, announce: false, thro
  * Balão de um estado do Claude: a lâmpada fica até a próxima mensagem; só lâmpada e erro são anunciados;
  * trabalhando e pensando somem em 3 s e são espaçados. Desconectado é um aviso do próprio app: aparece sempre.
  */
-export function bubbleFor(output: Pick<Output, "state" | "message">, prefs: Prefs): BubblePlan {
+export function bubbleFor(output: Pick<Output, "state" | keyof Speech>, prefs: Prefs): BubblePlan {
   if (output.state === "desconectado") {
     return { message: output.message, sticky: false, announce: !prefs.naoPerturbe, ttlMs: OFFLINE_BUBBLE_MS, throttled: false };
   }
@@ -45,6 +46,8 @@ export function bubbleFor(output: Pick<Output, "state" | "message">, prefs: Pref
   const working = output.state === "trabalhando" || output.state === "pensando";
   return {
     message: output.message,
+    title: output.title,
+    note: output.note,
     sticky: output.state === "lampada",
     announce: output.state === "lampada" || output.state === "erro",
     ...(working ? { ttlMs: WORK_BUBBLE_MS } : {}),
@@ -56,8 +59,8 @@ export function bubbleFor(output: Pick<Output, "state" | "message">, prefs: Pref
  * Balão de uma resposta ao clique: uma frase que some sozinha, sem anúncio.
  * O clique é um pedido do usuário, então vale mesmo com o balão desligado; só o "Não perturbe" o cala.
  */
-export function bubbleForClick(message: string | null, prefs: Prefs): BubblePlan {
-  return prefs.naoPerturbe ? SILENT : { message, sticky: false, announce: false, throttled: false };
+export function bubbleForClick({ message, title, note }: Speech, prefs: Prefs): BubblePlan {
+  return prefs.naoPerturbe ? SILENT : { message, title, note, sticky: false, announce: false, throttled: false };
 }
 
 /** Deixa passar um balão de trabalho por vez, com `gapMs` entre eles. O relógio é injetado. */

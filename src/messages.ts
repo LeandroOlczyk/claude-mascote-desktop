@@ -1,6 +1,13 @@
 // As frases do balão. O que vem do Claude Code (comandos, nomes internos de ferramentas, buscas, endereços
 // e erros em inglês) nunca aparece: o único detalhe mostrado é o nome do arquivo ou da pasta do projeto.
 
+/** O que o balão diz: a frase, com o projeto de quem fala em cima e uma linha pequena embaixo, quando houver. */
+export interface Speech {
+  message: string | null;
+  title?: string;
+  note?: string;
+}
+
 const aFile = (file: string | null): string => file ?? "um arquivo";
 
 type Phrase = (file: string | null) => string;
@@ -73,6 +80,30 @@ const NOTIFICATIONS: ReadonlyMap<string, string> = new Map([
 /** undefined quando o tipo não pede atenção (evento ignorado). */
 export function notificationMessage(type: string | null): string | undefined {
   return type === null ? "Estou esperando você" : NOTIFICATIONS.get(type);
+}
+
+/** Quantas conversas esperam o usuário, além da que está no balão. */
+export const othersWaitingMessage = (count: number): string =>
+  `E mais ${count} ${count === 1 ? "conversa" : "conversas"} esperando`;
+
+const MINUTE_MS = 60_000;
+
+/** "12 min", "2 h", "1 h 05 min". */
+export function durationText(ms: number): string {
+  const total = Math.round(ms / MINUTE_MS);
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  if (hours === 0) return `${minutes} min`;
+  return minutes === 0 ? `${hours} h` : `${hours} h ${String(minutes).padStart(2, "0")} min`;
+}
+
+/** O fim de uma tarefa longa. `others`: quantas outras também estão prontas. */
+export function readySpeech(project: string | null, tookMs: number, others: number): Speech {
+  return {
+    message: `Terminei! Levou ${durationText(tookMs)}`,
+    title: project ?? undefined,
+    note: others === 0 ? undefined : `E mais ${others} ${others === 1 ? "tarefa pronta" : "tarefas prontas"}`,
+  };
 }
 
 const PAYMENT_PROBLEM = "Há um problema com a sua conta ou com o pagamento do Claude";

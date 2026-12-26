@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BubbleOptions } from "./bubble";
 import { ANIM_LABELS, CATALOG_STEP_MS } from "./catalog";
-import { type BubbleView, FOCUS_FAILED_MESSAGE, LAMP_CLICK_COOLDOWN_MS, NOTHING_YET_MESSAGE, PetController, type PetView } from "./controller";
+import { type BubbleView, FOCUS_FAILED_MESSAGE, FOCUS_CLICK_COOLDOWN_MS, NOTHING_YET_MESSAGE, PetController, type PetView, FOCUS_FAILED_NOTE, REPLY_BUBBLE_MS } from "./controller";
 import { OFFLINE_BUBBLE_MS, SLEEPING_HINT, WORK_BUBBLE_GAP_MS, WORK_BUBBLE_MS } from "./presentation";
 import type { Scheduler } from "./sprite";
 import { type AnimName, ANIM_CATALOG, type ClaudeEvent, PetMachine } from "./stateMachine";
@@ -43,6 +43,8 @@ let clock: number;
 let calls: string[];
 /** O que foi pedido por último: as atividades dos ajudantes e se eles andam. */
 let helpers: { activities: string[]; animated: boolean };
+/** O último pedido para a bandeirinha. */
+let flag: { up: boolean; animated: boolean };
 let bubbles: Shown[];
 let scheduler: FakeScheduler;
 let focus: ReturnType<typeof vi.fn<(project: string | null) => Promise<boolean>>>;
@@ -53,6 +55,7 @@ const view: PetView = {
   play: (anim) => calls.push(`play:${anim}`),
   setLoop: (anim) => calls.push(`loop:${anim}`),
   playIntro: (intro, then) => calls.push(`intro:${intro}>${then}`),
+  setFlag: (up, animated) => (flag = { up, animated }),
   setHelpers: (list, animated) => (helpers = { activities: list.map(({ activity }) => activity), animated }),
 };
 const bubble: BubbleView = { show: (message, options) => bubbles.push({ message, options }) };
@@ -249,22 +252,35 @@ describe("clique", () => {
     pet.click();
     await vi.waitFor(() => expect(lastBubble()?.message).not.toBeNull());
     expect(lastBubble()).toEqual({
-      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para rodar um comando`,
-      options: { sticky: false, announce: true },
+      message: "Preciso da sua aprovação para rodar um comando",
+      options: { note: FOCUS_FAILED_NOTE, sticky: false, announce: true, ttlMs: REPLY_BUBBLE_MS },
     });
     expect(machine.current().state).toBe("ocioso");
   });
 
-  it("janela não encontrada com outra sessão esperando: o balão fica, com o pedido dela", async () => {
+  it("janela não encontrada com outra sessão esperando: o aviso é o da clicada, e depois volta o pedido da outra", async () => {
     focus.mockResolvedValue(false);
-    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Edit", detail: "b.ts" }));
-    pet.handleEvent(event("PermissionRequest", { sessionId: "a", toolName: "Bash", detail: "rm a" }));
+    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Edit", detail: "b.ts", project: "loja" }));
+    pet.handleEvent(event("PermissionRequest", { sessionId: "a", toolName: "Bash", detail: "rm a", project: "blog" }));
     pet.click();
-    await vi.waitFor(() => expect(lastBubble()?.message).toContain(FOCUS_FAILED_MESSAGE));
-    expect(lastBubble()).toEqual({
-      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para editar b.ts`,
-      options: { sticky: true, announce: true },
+    await vi.waitFor(() => expect(lastBubble()?.options.note).toBe(FOCUS_FAILED_NOTE));
+    expect(lastBubble()).toMatchObject({
+      message: "Preciso da sua aprovação para rodar um comando",
+      options: { title: "blog", sticky: false },
     });
+    clock += REPLY_BUBBLE_MS - 1;
+    pet.tick();
+    expect(lastBubble()?.options.title).toBe("blog");
+    clock += 1;
+    pet.tick();
+    expect(lastBubble()).toMatchObject({
+      message: "Preciso da sua aprovação para editar b.ts",
+      options: { title: "loja", sticky: true },
+    });
+    const shown = bubbles.length;
+    clock += REPLY_BUBBLE_MS;
+    pet.tick();
+    expect(bubbles).toHaveLength(shown);
   });
 
   it("duplo clique na lâmpada chama o Rust uma vez só e não vira pulo", async () => {
@@ -275,11 +291,32 @@ describe("clique", () => {
     pet.click();
     await Promise.resolve();
     expect(focus).toHaveBeenCalledTimes(1);
-    expect(bubbles.slice(before).some((b) => b.message?.includes(FOCUS_FAILED_MESSAGE))).toBe(false);
+    expect(bubbles.slice(before).some((b) => b.options.note === FOCUS_FAILED_NOTE)).toBe(false);
     expect(calls.some((call) => call.includes("pulo"))).toBe(false);
-    clock += LAMP_CLICK_COOLDOWN_MS;
+    clock += FOCUS_CLICK_COOLDOWN_MS;
     pet.click();
     expect(calls[calls.length - 1]).toBe("intro:pulo>ocioso");
+  });
+
+  it("um aviso do app que chega depois da resposta ao clique fica no balão", async () => {
+    focus.mockResolvedValue(false);
+    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Edit" }));
+    pet.handleEvent(event("PermissionRequest", { sessionId: "a", toolName: "Bash" }));
+    pet.click();
+    await vi.waitFor(() => expect(lastBubble()?.options.note).toBe(FOCUS_FAILED_NOTE));
+    pet.notice("Não consegui abrir o personagem", { error: true });
+    clock += REPLY_BUBBLE_MS;
+    pet.tick();
+    expect(lastBubble()?.message).toBe("Não consegui abrir o personagem");
+  });
+
+  it("janela não encontrada no Não perturbe: diz só o que fazer, sem repetir o pedido", async () => {
+    focus.mockResolvedValue(false);
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash", project: "loja" }));
+    pet.click();
+    await vi.waitFor(() => expect(lastBubble()?.message).toBe(FOCUS_FAILED_MESSAGE));
+    expect(lastBubble()?.options).toEqual({ sticky: false, announce: false, ttlMs: REPLY_BUBBLE_MS });
   });
 
   it("falha ao chamar o Rust também avisa", async () => {
@@ -287,7 +324,7 @@ describe("clique", () => {
     focus.mockRejectedValue(new Error("falhou"));
     pet.handleEvent(event("PermissionRequest"));
     pet.click();
-    await vi.waitFor(() => expect(lastBubble()?.message).toContain(FOCUS_FAILED_MESSAGE));
+    await vi.waitFor(() => expect(lastBubble()?.options.note).toBe(FOCUS_FAILED_NOTE));
     expect(error).toHaveBeenCalled();
     error.mockRestore();
   });
@@ -420,6 +457,161 @@ describe("ajudantes", () => {
     for (let i = 0; i < ANIM_CATALOG.indexOf("ajudantes"); i++) scheduler.fire();
     pet.click();
     expect(helpers.activities).toEqual([]);
+  });
+});
+
+describe("quem chama e quantas conversas esperam", () => {
+  const ask = (sessionId: string) => pet.handleEvent(event("PermissionRequest", { sessionId, toolName: "Bash", project: `app-${sessionId}` }));
+
+  it("o balão da lâmpada leva o projeto e a contagem, e cada clique traz a janela de uma conversa", () => {
+    ask("a");
+    ask("b");
+    expect(lastBubble()?.options).toMatchObject({ title: "app-b", note: "E mais 1 conversa esperando", sticky: true });
+    pet.click();
+    expect(focus).toHaveBeenLastCalledWith("app-b");
+    expect(lastBubble()?.options).toMatchObject({ title: "app-a", sticky: true });
+    expect(lastBubble()?.options.note).toBeUndefined();
+    clock += FOCUS_CLICK_COOLDOWN_MS;
+    pet.click();
+    expect(focus).toHaveBeenLastCalledWith("app-a");
+    expect(lastBubble()?.message).toBeNull();
+  });
+
+  it("se não achar a janela, o aviso diz de que projeto ela é", async () => {
+    focus.mockResolvedValue(false);
+    ask("a");
+    pet.click();
+    await vi.waitFor(() => expect(lastBubble()?.options.note).toBe(FOCUS_FAILED_NOTE));
+    expect(lastBubble()?.options).toMatchObject({ title: "app-a", sticky: false });
+  });
+});
+
+describe("tarefa longa pronta", () => {
+  const READY = { message: "Terminei! Levou 12 min", options: expect.objectContaining({ title: "meu-app", sticky: false }) };
+
+  /** Uma tarefa de 12 minutos que acabou há `ms`. */
+  function finish(ms: number): void {
+    pet.handleEvent(event("UserPromptSubmit", { project: "meu-app" }));
+    clock += 12 * 60_000;
+    pet.handleEvent(event("Stop", { project: "meu-app" }));
+    clock += ms;
+    pet.tick();
+  }
+
+  it("o balão diz o que acabou, e a bandeirinha sobe depois do confete e fica", () => {
+    finish(0);
+    expect(calls.at(-1)).toBe("play:feliz");
+    expect(lastBubble()).toEqual(READY);
+    expect(flag.up).toBe(false);
+    clock += 3_000;
+    pet.tick();
+    expect(lastBubble()).toEqual(READY);
+    expect(flag).toEqual({ up: true, animated: true });
+    clock += 6_000;
+    pet.tick();
+    expect(lastBubble()?.message).toBeNull();
+    expect(flag.up).toBe(true);
+  });
+
+  it("o clique repete o balão, traz a janela e a leva embora, sem pulo; o clique seguinte não faz nada", async () => {
+    finish(60_000);
+    calls.length = 0;
+    pet.click();
+    clock += 300;
+    pet.click();
+    await Promise.resolve();
+    expect(lastBubble()).toEqual(READY);
+    expect(focus).toHaveBeenCalledExactlyOnceWith("meu-app");
+    expect(flag.up).toBe(false);
+    expect(calls).toEqual(["play:ocioso"]);
+  });
+
+  it("dormindo, o clique o acorda, e o duplo clique não apaga o balão", () => {
+    finish(60 * 60_000);
+    calls.length = 0;
+    pet.click();
+    pet.doubleClick();
+    expect(calls).toEqual(["intro:espreguicar>ocioso"]);
+    expect(lastBubble()).toEqual(READY);
+  });
+
+  it("com a lâmpada acesa, o primeiro clique é dela", () => {
+    finish(60_000);
+    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Bash", project: "loja" }));
+    pet.click();
+    expect(focus).toHaveBeenLastCalledWith("loja");
+    expect(flag.up).toBe(true);
+    clock += FOCUS_CLICK_COOLDOWN_MS;
+    pet.click();
+    expect(focus).toHaveBeenLastCalledWith("meu-app");
+    expect(flag.up).toBe(false);
+  });
+
+  it("janela não encontrada: o balão continua, com o que fazer embaixo", async () => {
+    focus.mockResolvedValue(false);
+    finish(60_000);
+    pet.click();
+    await vi.waitFor(() => expect(lastBubble()?.options.note).toBe(FOCUS_FAILED_NOTE));
+    expect(lastBubble()).toEqual(READY);
+  });
+
+  it("um pedido que chega antes da resposta do Windows não é coberto pelo aviso da janela", async () => {
+    focus.mockResolvedValue(false);
+    finish(60_000);
+    pet.click();
+    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Bash", project: "loja" }));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(lastBubble()?.options).toMatchObject({ title: "loja", sticky: true });
+  });
+
+  it("outra conversa trabalhando não apaga a resposta ao clique antes da hora", () => {
+    finish(60_000);
+    const work = (toolName: string) => pet.handleEvent(event("PreToolUse", { sessionId: "b", toolName }));
+    work("Bash");
+    clock += 2_000;
+    pet.click();
+    work("Read");
+    expect(lastBubble()).toEqual(READY);
+    clock += REPLY_BUBBLE_MS;
+    pet.tick();
+    work("Edit");
+    expect(lastBubble()?.message).toBeNull();
+  });
+
+  it("no Não perturbe ela aparece já erguida, sem balão, e o clique a leva embora calado", async () => {
+    pet.setPrefs({ balao: true, naoPerturbe: true });
+    bubbles.length = 0;
+    finish(3_000);
+    expect(flag).toEqual({ up: true, animated: false });
+    pet.click();
+    await Promise.resolve();
+    expect(flag.up).toBe(false);
+    expect(bubbles.every(({ message }) => message === null)).toBe(true);
+  });
+
+  it("com o balão desligado, o clique ainda diz o que acabou", () => {
+    pet.setPrefs({ balao: false, naoPerturbe: false });
+    finish(3_000);
+    expect(lastBubble()?.message).toBeNull();
+    pet.click();
+    expect(lastBubble()).toEqual(READY);
+  });
+
+  it("a demonstração interrompida não deixa o nome da animação no balão, mesmo depois de um clique", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash" }));
+    pet.click();
+    pet.startCatalog();
+    expect(lastBubble()?.message).toBe(ANIM_LABELS.ocioso);
+    pet.handleEvent(event("PreToolUse", { toolName: "Read" }));
+    expect(lastBubble()?.message).toBeNull();
+  });
+
+  it("aparece no confete da demonstração e some na etapa seguinte", () => {
+    pet.startCatalog();
+    for (let i = 0; i < ANIM_CATALOG.indexOf("feliz"); i++) scheduler.fire();
+    expect(flag).toEqual({ up: true, animated: true });
+    scheduler.fire();
+    expect(flag.up).toBe(false);
   });
 });
 

@@ -19,15 +19,15 @@ URL (WebFetch), descrição (Task), mensagem (Notification) ou erro (PostToolUse
 O balão só mostra o nome de arquivos; o resto vira uma frase simples.
 
 .PARAMETER Session
-Identificador da sessão. Padrão: teste.
+Identificador da sessão (uma conversa). Padrão: teste. Use outro para simular uma segunda conversa.
 
 .PARAMETER Agent
 Identificador do agente que causou o evento. Vazio (padrão): a conversa principal. Um SubagentStart com -Agent traz
 um ajudante para a tela; os eventos com o mesmo -Agent dizem o que ele faz, e o SubagentStop o leva embora.
 
 .PARAMETER Cwd
-Pasta do projeto enviada no campo cwd (o mascote usa o nome da última pasta para achar a janela que
-espera sua resposta). Padrão: a pasta atual.
+Pasta do projeto enviada no campo cwd. O mascote mostra o nome da última pasta no balão e procura a janela
+por ele; vale o primeiro nome que chegar em cada -Session, até o SessionEnd. Padrão: a pasta atual.
 
 .PARAMETER NotificationType
 Tipo da notificação, usado só no evento Notification (por exemplo permission_prompt ou idle_prompt).
@@ -48,7 +48,16 @@ powershell -File tools/send-event.ps1 -Event Notification -NotificationType perm
 
 .EXAMPLE
 powershell -File tools/send-event.ps1 -Event PermissionRequest -Tool Bash -Detail "rm -rf build" -Cwd C:\projetos\meu-app
-# A lâmpada acende; clicar nela traz a janela cujo título contém "meu-app".
+# A lâmpada acende com "meu-app" no balão; clicar nela traz a janela cujo título contém esse nome.
+
+.EXAMPLE
+powershell -File tools/send-event.ps1 -Event PermissionRequest -Session outra -Cwd C:\projetos\loja
+# Com a lâmpada anterior ainda acesa: "E mais 1 conversa esperando".
+
+.EXAMPLE
+powershell -File tools/send-event.ps1 -Event Stop
+# 5 minutos ou mais depois de um -Event UserPromptSubmit, deixa a bandeirinha de tarefa pronta ao lado do mascote.
+# Para vê-la sem esperar: menu do mascote > Ver todas as animações.
 
 .EXAMPLE
 powershell -File tools/send-event.ps1 -Event SubagentStart -Agent a1
@@ -178,6 +187,9 @@ function Get-SequenciaDemo {
         @{ Event = 'PostToolUseFailure'; Tool = 'Bash'; Detail = 'npm test falhou com código 1' },
         @{ Event = 'PermissionRequest'; Tool = 'Bash'; Detail = 'rm -rf build' },
         @{ Event = 'Notification'; NotificationType = 'permission_prompt'; Detail = 'Claude precisa da sua permissão' },
+        # Outra conversa também pede: o balão troca de projeto e conta a primeira.
+        @{ Event = 'PermissionRequest'; Tool = 'Bash'; Detail = 'npm install'; Session = 'outra'; Cwd = 'C:\projetos\outro-projeto' },
+        @{ Event = 'SessionEnd'; Session = 'outra'; Cwd = 'C:\projetos\outro-projeto' },
         @{ Event = 'PreToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
         @{ Event = 'PostToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
         @{ Event = 'PreToolUse'; Tool = 'Task'; Detail = 'Revisar os testes' },

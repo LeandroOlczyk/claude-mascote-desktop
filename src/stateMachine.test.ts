@@ -150,7 +150,7 @@ describe("tabela de eventos", () => {
 
   it("a duração conta a partir do pedido, não do aviso de espera que veio antes dele", () => {
     send("UserPromptSubmit");
-    advance(5 * MINUTE);
+    advance(4 * MINUTE);
     send("Stop");
     advance(10 * MINUTE);
     send("Notification", { notificationType: "idle_prompt" });

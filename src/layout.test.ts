@@ -57,6 +57,17 @@ describe("computeLayout", () => {
     expect(layout.width).toBe(72 + 48 + 14);
   });
 
+  it("a bandeirinha fica no quadro do corpo, à esquerda e com o pé na linha dele, dos dois lados da tela", () => {
+    const withFlag = { ...common, animations: new Map([...common.animations, ["bandeira", [frame(9, 27)]]]) };
+    for (const side of ["left", "right"] as const) {
+      const plain = computeLayout(config, common, side);
+      const layout = computeLayout(config, withFlag, side);
+      expect(layout).toMatchObject({ width: plain.width, height: plain.height, body: plain.body });
+      expect(layout.flag).toEqual({ x: layout.body[0], y: layout.body[1] + 48 - 27, w: 9, h: 27 });
+      expect(plain.flag).toBeNull();
+    }
+  });
+
   it("objeto cuja tag não tem quadros é ignorado", () => {
     const layout = computeLayout(config, { ...common, animations: new Map() }, "left");
     expect(layout).toEqual(computeLayout(config, null, "left"));

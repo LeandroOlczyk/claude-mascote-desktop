@@ -90,15 +90,15 @@ describe("bubbleFor desconectado", () => {
 
 describe("bubbleForClick", () => {
   it("mostra a frase, sem ficar nem anunciar", () => {
-    expect(bubbleForClick("Pronto!", ON)).toEqual({ message: "Pronto!", sticky: false, announce: false, throttled: false });
+    expect(bubbleForClick({ message: "Pronto!" }, ON)).toEqual({ message: "Pronto!", sticky: false, announce: false, throttled: false });
   });
 
   it("vale com o balão desligado (o clique é um pedido do usuário)", () => {
-    expect(bubbleForClick("Pronto!", NO_BUBBLE).message).toBe("Pronto!");
+    expect(bubbleForClick({ message: "Pronto!" }, NO_BUBBLE).message).toBe("Pronto!");
   });
 
   it("o não perturbe a cala", () => {
-    expect(bubbleForClick("Pronto!", DND)).toEqual(SILENT);
+    expect(bubbleForClick({ message: "Pronto!" }, DND)).toEqual(SILENT);
   });
 });
 

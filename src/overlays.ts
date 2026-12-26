@@ -106,6 +106,9 @@ export function helperRects(body: Size, side: HelperSide): Rect[] {
   }));
 }
 
+/** A bandeirinha fica à esquerda do corpo, ainda no quadro dele: do outro lado, a lupa e o "Zzz" a cobririam. */
+export const flagRect = (body: Size, size: Size): Rect => ({ ...size, x: 0, y: body.h - size.h });
+
 /** O x em que um ajudante fica escondido atrás do meio do corpo. */
 export const helperHome = (bodyX: number, bodyWidth: number): number => bodyX + Math.floor((bodyWidth - HELPER_SIZE.w) / 2);
 

@@ -43,6 +43,8 @@ const MAX_NOTIFICATION_TYPE: usize = 40;
 const MAX_TRIGGER: usize = 40;
 const MAX_DETAIL: usize = 120;
 const MAX_PROJECT: usize = 120;
+/// Caminhos do hook (`cwd`, `transcript_path`): só servem para achar o nome do projeto.
+const MAX_PATH: usize = 4096;
 
 /// Como ficou a subida do servidor.
 #[derive(Debug, Clone, Copy)]
@@ -64,7 +66,7 @@ pub struct PetEvent {
     pub notification_type: Option<String>,
     /// O que causou a compactação da memória ("manual" ou "auto"), só no PreCompact.
     pub trigger: Option<String>,
-    /// Nome da pasta do projeto (último trecho do `cwd`), para achar a janela que espera.
+    /// Nome da pasta em que a conversa começou, para o balão e para achar a janela que espera.
     pub project: Option<String>,
     pub received_at: u64,
 }
@@ -315,8 +317,11 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
         .0
         .take()
         .ok_or(ParseError::MissingEventName)?;
-    let project = payload.cwd.0.clone();
-    let detail = payload.detail(&event);
+    let project = payload.project();
+    let detail = match event.as_str() {
+        "SessionStart" => project.clone(),
+        _ => payload.detail(&event),
+    };
     Ok(PetEvent {
         session_id: payload.session_id.0.unwrap_or_default(),
         agent_id: payload.agent_id.0,
@@ -341,7 +346,8 @@ struct HookPayload {
     tool_name: Text<MAX_TOOL_NAME>,
     notification_type: Text<MAX_NOTIFICATION_TYPE>,
     trigger: Text<MAX_TRIGGER>,
-    cwd: PathText<MAX_PROJECT>,
+    cwd: Text<MAX_PATH>,
+    transcript_path: Text<MAX_PATH>,
     error: Text<MAX_DETAIL>,
     message: Text<MAX_DETAIL>,
     tool_input: Option<ToolInput>,
@@ -351,11 +357,16 @@ impl HookPayload {
     /// Texto do balão, conforme o tipo de evento.
     fn detail(&mut self, event: &str) -> Option<String> {
         match event {
-            "SessionStart" => self.cwd.0.take(),
             "PostToolUseFailure" | "StopFailure" => self.error.0.take(),
             "Notification" => self.message.0.take(),
             _ => self.tool_input.take()?.into_detail(),
         }
+    }
+
+    fn project(&self) -> Option<String> {
+        let cwd = self.cwd.0.as_deref()?;
+        let folder = starting_folder(cwd, self.transcript_path.0.as_deref());
+        project_name(folder).and_then(|name| sanitize(name, MAX_PROJECT))
     }
 }
 
@@ -457,9 +468,54 @@ impl<'de> Visitor<'de> for Cleaner {
     }
 }
 
+const SEPARATORS: [char; 2] = ['/', '\\'];
+
 /// Último trecho de um caminho (aceita `/` e `\`), ignorando separadores no fim.
 fn last_segment(path: &str) -> Option<&str> {
-    path.split(['/', '\\']).rfind(|s| !s.is_empty())
+    path.split(SEPARATORS).rfind(|s| !s.is_empty())
+}
+
+/// A pasta em que a conversa começou. O `cwd` muda quando o Claude entra numa subpasta, mas a conversa
+/// é gravada em `projects/<pasta inicial>/<sessão>.jsonl`, com "-" no lugar do que não é letra nem número:
+/// a parte do `cwd` que dá esse nome é a pasta inicial. Se nenhuma der, vale o `cwd` inteiro.
+fn starting_folder<'a>(cwd: &'a str, transcript: Option<&str>) -> &'a str {
+    let recorded = transcript.and_then(|path| path.split(SEPARATORS).rev().nth(1));
+    let Some(recorded) = recorded.filter(|name| !name.is_empty()) else {
+        return cwd;
+    };
+    let mut recorded = recorded.chars();
+    for (index, c) in cwd.char_indices() {
+        if recorded.as_str().is_empty() {
+            let is_inside = SEPARATORS.contains(&c);
+            return if is_inside { &cwd[..index] } else { cwd };
+        }
+        let encoded = if c.is_ascii_alphanumeric() { c } else { '-' };
+        // O Claude Code troca cada unidade UTF-16: um emoji vira "--".
+        let matches = (0..c.len_utf16()).all(|_| {
+            recorded
+                .next()
+                .is_some_and(|r| r.eq_ignore_ascii_case(&encoded))
+        });
+        if !matches {
+            return cwd;
+        }
+    }
+    cwd
+}
+
+/// Nome do projeto de uma pasta: o último trecho. Numa cópia de trabalho do Claude Code
+/// (`<projeto>/.claude/worktrees/<nome>`), o do projeto: o nome da cópia não diz nada ao usuário.
+fn project_name(folder: &str) -> Option<&str> {
+    let mut before = None;
+    let mut last = None;
+    for segment in folder.split(SEPARATORS).filter(|s| !s.is_empty()) {
+        if segment == "worktrees" && last == Some(".claude") && before.is_some() {
+            return before;
+        }
+        before = last;
+        last = Some(segment);
+    }
+    last
 }
 
 /// Remove caracteres de controle e invisíveis, troca quebras por espaço, junta espaços repetidos
@@ -1013,6 +1069,81 @@ mod tests {
             e.project.as_ref().map(|p| p.chars().count()),
             Some(MAX_PROJECT)
         );
+    }
+
+    fn project_of(cwd: &str, transcript: Option<&str>) -> Option<String> {
+        let mut body = serde_json::json!({ "hook_event_name": "Stop", "cwd": cwd });
+        if let Some(path) = transcript {
+            body["transcript_path"] = path.into();
+        }
+        parse(&body.to_string()).unwrap().project
+    }
+
+    #[test]
+    fn project_is_the_folder_where_the_conversation_started() {
+        let transcript = Some(r"C:\Users\ana\.claude\projects\C--dev-meu-app\0a1b.jsonl");
+        for cwd in [
+            r"C:\dev\meu-app",
+            r"C:\dev\meu-app\",
+            r"c:\dev\meu-app\src-tauri\src",
+            "C:/dev/meu-app/docs",
+        ] {
+            assert_eq!(
+                project_of(cwd, transcript).as_deref(),
+                Some("meu-app"),
+                "{cwd}"
+            );
+        }
+        // Outra pasta, um vizinho com nome parecido e gravações sem uma pasta reconhecível: vale o cwd.
+        for (cwd, transcript, expected) in [
+            (r"C:\dev\outro\src", transcript, "src"),
+            (r"C:\dev\meu-app2", transcript, "meu-app2"),
+            (r"C:\dev\meu-app\src", None, "src"),
+            (r"C:\dev\meu-app\src", Some(""), "src"),
+            (r"C:\dev\meu-app\src", Some("0a1b.jsonl"), "src"),
+            (r"C:\dev\meu-app\src", Some(r"\\0a1b.jsonl"), "src"),
+        ] {
+            assert_eq!(
+                project_of(cwd, transcript).as_deref(),
+                Some(expected),
+                "{cwd} {transcript:?}"
+            );
+        }
+        // Acento e espaço também viram "-" no nome da gravação.
+        let accented = Some("/home/ana/.claude/projects/-home-ana-Loja-do-Jo-o/0a1b.jsonl");
+        assert_eq!(
+            project_of("/home/ana/Loja do João/api", accented).as_deref(),
+            Some("Loja do João")
+        );
+        let emoji = Some("/home/ana/.claude/projects/-home-ana---loja/0a1b.jsonl");
+        assert_eq!(
+            project_of("/home/ana/🐙loja/api", emoji).as_deref(),
+            Some("🐙loja")
+        );
+    }
+
+    #[test]
+    fn a_working_copy_shows_the_project_name() {
+        for (cwd, expected) in [
+            (
+                r"C:\dev\meu-app\.claude\worktrees\calm-river-12ab",
+                "meu-app",
+            ),
+            ("/home/ana/api/.claude/worktrees/x/src", "api"),
+            ("/.claude/worktrees/x", "x"),
+            (r"C:\dev\worktrees\x", "x"),
+        ] {
+            assert_eq!(project_of(cwd, None).as_deref(), Some(expected), "{cwd}");
+        }
+    }
+
+    #[test]
+    fn session_start_greets_the_project_and_not_the_subfolder() {
+        let e = parse(
+            r#"{"hook_event_name":"SessionStart","cwd":"C:\\dev\\meu-app\\src","transcript_path":"C:\\x\\C--dev-meu-app\\1.jsonl"}"#,
+        )
+        .unwrap();
+        assert_eq!(e.detail.as_deref(), Some("meu-app"));
     }
 
     #[test]

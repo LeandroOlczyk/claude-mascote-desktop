@@ -6,6 +6,7 @@ import type { BubbleOptions } from "./bubble";
 import { ANIM_LABELS, CATALOG_STEP_MS, CatalogTour, DEMO_HELPERS } from "./catalog";
 import type { Helper } from "./helpers";
 import type { GazeAnim } from "./interaction";
+import type { Speech } from "./messages";
 import {
   type BubblePlan,
   BubbleThrottle,
@@ -27,6 +28,8 @@ export interface PetView {
   playIntro(intro: AnimName, then: AnimName): void;
   /** Um pet pequeno para cada agente trabalhando. `animated: false`: aparecem e somem no lugar, sem andar. */
   setHelpers(helpers: readonly Helper[], animated: boolean): void;
+  /** A bandeirinha de tarefa pronta ao lado do pet. `animated: false`: já aparece erguida. */
+  setFlag(up: boolean, animated: boolean): void;
 }
 
 export interface BubbleView {
@@ -34,14 +37,18 @@ export interface BubbleView {
 }
 
 export interface PetActions {
-  /** Traz para a frente a janela que espera a resposta; false se não achou. */
+  /** Traz para a frente a janela do projeto; false se não achou. */
   focusWaitingWindow(project: string | null): Promise<boolean>;
 }
 
 export const FOCUS_FAILED_MESSAGE = "Não achei a janela que está esperando. Volte para ela pela barra de tarefas.";
+/** O mesmo, numa linha só, embaixo da frase de quem foi clicado. */
+export const FOCUS_FAILED_NOTE = "Abra a janela pela barra de tarefas";
 export const NOTHING_YET_MESSAGE = "Ainda não recebi nada do Claude Code.";
-/** Depois do clique que apaga a lâmpada, o segundo clique de um duplo clique não vira pulo. */
-export const LAMP_CLICK_COOLDOWN_MS = 600;
+/** Depois do clique que traz uma janela, o segundo clique de um duplo clique não vira pulo nem traz outra. */
+export const FOCUS_CLICK_COOLDOWN_MS = 600;
+/** Quanto fica no balão a resposta a um clique. */
+export const REPLY_BUBBLE_MS = 6_000;
 
 const QUIET: BubbleOptions = { sticky: false, announce: false };
 
@@ -55,6 +62,8 @@ export class PetController {
   private tourTimer: number | null = null;
   private readonly throttle: BubbleThrottle;
   private clickBlockedUntil = Number.NEGATIVE_INFINITY;
+  /** Até quando o balão é a resposta a um clique; null: não é. */
+  private replyUntil: number | null = null;
 
   constructor(
     private readonly machine: PetMachine,
@@ -80,18 +89,20 @@ export class PetController {
     const output = this.machine.handle(event);
     if (output !== null) this.applyMachine(output);
     else if (interrupted) this.restore();
-    this.showHelpers();
+    this.showCompany();
   }
 
   /** Avança os timers da máquina (a cada segundo). */
   tick(): void {
     if (this.tour.running) return;
     this.applyMachine(this.machine.tick());
-    this.showHelpers();
+    this.endReply();
+    this.showCompany();
   }
 
   /**
    * Clique simples: encerra a demonstração do catálogo; com a lâmpada, apaga-a e traz a janela;
+   * com a bandeirinha, diz que tarefa acabou e traz a janela dela;
    * dormindo explica que só o duplo clique acorda; desconectado repete o que fazer; senão, pulo e a última mensagem.
    */
   click(): void {
@@ -106,8 +117,13 @@ export class PetController {
       this.acknowledgeLamp();
       return;
     }
+    const ready = this.machine.collectReady();
+    if (ready !== null) {
+      this.showReadyTask(ready);
+      return;
+    }
     if (isAsleep(state)) {
-      this.showBubble(bubbleForClick(SLEEPING_HINT, this.prefs));
+      this.showBubble(bubbleForClick({ message: SLEEPING_HINT }, this.prefs));
       return;
     }
     if (state === "desconectado") {
@@ -115,14 +131,16 @@ export class PetController {
       return;
     }
     const output = this.machine.poke();
-    if (output !== null) this.present(output, output.intro, bubbleForClick(output.message ?? NOTHING_YET_MESSAGE, this.prefs));
+    if (output === null) return;
+    const speech = output.message === null ? { message: NOTHING_YET_MESSAGE } : output;
+    this.reply(output, speech);
   }
 
   /** Duplo clique: acorda o mascote que dorme. */
   doubleClick(): void {
     if (this.tour.running) return;
     const output = this.machine.wake();
-    if (output !== null) this.present(output, output.intro, bubbleForClick(null, this.prefs));
+    if (output !== null) this.present(output, output.intro, bubbleForClick({ message: null }, this.prefs));
   }
 
   /** Para que lado o cursor está (null: olhando para frente). Só vale em ocioso. */
@@ -153,7 +171,7 @@ export class PetController {
     const output = this.machine.setConnection(reason);
     if (this.tour.running) return;
     this.applyMachine(output);
-    this.showHelpers();
+    this.showCompany();
   }
 
   setSleepMinutes(minutes: number): void {
@@ -166,12 +184,14 @@ export class PetController {
    * Só os erros vão para o leitor de tela, e não em "Não perturbe".
    */
   notice(message: string, { error }: { error: boolean }): void {
+    this.replyUntil = null;
     this.bubble.show(message, { sticky: error, announce: error && !this.prefs.naoPerturbe });
   }
 
   /** "Ver todas as animações": cada animação do catálogo por ~2 s, com o nome no balão. */
   startCatalog(): void {
     this.stopTour();
+    this.replyUntil = null;
     this.showCatalogStep(this.tour.start());
   }
 
@@ -183,12 +203,14 @@ export class PetController {
   private restore(): void {
     const output = this.machine.current();
     this.present(output, null, bubbleFor(output, this.prefs));
-    this.showHelpers();
+    this.showCompany();
   }
 
-  /** O "Não perturbe" também dispensa os ajudantes de andar e acenar. */
-  private showHelpers(): void {
-    this.view.setHelpers(this.machine.helpers(), !this.prefs.naoPerturbe);
+  /** O que fica ao lado do mascote: os ajudantes e a bandeirinha. No "Não perturbe" eles não se mexem para chegar nem sair. */
+  private showCompany(): void {
+    const animated = !this.prefs.naoPerturbe;
+    this.view.setHelpers(this.machine.helpers(), animated);
+    this.view.setFlag(this.machine.hasFlag(), animated);
   }
 
   private present(output: Output, intro: AnimName | null, bubble: BubblePlan): void {
@@ -210,33 +232,67 @@ export class PetController {
     this.safely(() => (this.dragging ? this.view.play(next) : this.view.setLoop(next)), next);
   }
 
-  /** Balão de trabalho fora do intervalo não aparece (e some o que estava na tela). */
+  /** Balão de trabalho fora do intervalo não aparece (e some o que estava na tela, menos a resposta a um clique). */
   private showBubble(plan: BubblePlan): void {
     const skipped = plan.throttled && plan.message !== null && !this.throttle.allow();
+    if (skipped && this.replyUntil !== null) return;
+    this.replyUntil = null;
     this.bubble.show(skipped ? null : plan.message, plan);
   }
 
-  private acknowledgeLamp(): void {
-    this.clickBlockedUntil = this.now() + LAMP_CLICK_COOLDOWN_MS;
-    const project = this.machine.waitingProject();
-    const request = canSpeak(this.prefs) ? this.shown.message : null;
-    this.applyMachine(this.machine.acknowledge());
-    void this.focusWaitingWindow(project, request);
+  /** Responde a um clique no balão. */
+  private reply(output: Output, speech: Speech): void {
+    this.present(output, output.intro, bubbleForClick(speech, this.prefs));
+    this.replyUntil = this.now() + REPLY_BUBBLE_MS;
   }
 
-  private async focusWaitingWindow(project: string | null, request: string | null): Promise<void> {
-    let found = false;
+  /** Acabou o tempo da resposta: se ela cobriu o pedido de outra conversa, ele volta ao balão. */
+  private endReply(): void {
+    if (this.replyUntil === null || this.now() < this.replyUntil) return;
+    this.replyUntil = null;
+    if (this.shown.state === "lampada") this.showBubble(bubbleFor(this.shown, this.prefs));
+  }
+
+  private acknowledgeLamp(): void {
+    this.clickBlockedUntil = this.now() + FOCUS_CLICK_COOLDOWN_MS;
+    const project = this.machine.waitingProject();
+    const { message, title } = this.shown;
+    this.applyMachine(this.machine.acknowledge());
+    void this.focusWaitingWindow(project, canSpeak(this.prefs) ? { message, title } : { message: null });
+  }
+
+  private async focusWaitingWindow(project: string | null, request: Speech): Promise<void> {
+    if (await this.bringWindow(project)) return;
+    this.showFocusFailure(request.message === null ? { message: FOCUS_FAILED_MESSAGE } : { ...request, note: FOCUS_FAILED_NOTE });
+  }
+
+  /** Some sozinho: quem clicou quer o mascote quieto. */
+  private showFocusFailure({ message, title, note }: Speech): void {
+    this.bubble.show(message, { title, note, sticky: false, announce: !this.prefs.naoPerturbe, ttlMs: REPLY_BUBBLE_MS });
+    this.replyUntil = this.now() + REPLY_BUBBLE_MS;
+  }
+
+  private showReadyTask(output: Output): void {
+    this.clickBlockedUntil = this.now() + FOCUS_CLICK_COOLDOWN_MS;
+    this.reply(output, output);
+    this.showCompany();
+    void this.focusReadyWindow(output);
+  }
+
+  private async focusReadyWindow({ message, title }: Speech): Promise<void> {
+    // Um pedido que chegou nesse meio-tempo é mais urgente.
+    if ((await this.bringWindow(title ?? null)) || this.shown.state === "lampada") return;
+    this.showFocusFailure({ message, title, note: FOCUS_FAILED_NOTE });
+  }
+
+  /** false se não achou a janela ou se o Rust falhou. */
+  private async bringWindow(project: string | null): Promise<boolean> {
     try {
-      found = await this.actions.focusWaitingWindow(project);
+      return await this.actions.focusWaitingWindow(project);
     } catch (error) {
-      console.error("[ClaudePet] Falha ao trazer a janela que está esperando", error);
+      console.error("[ClaudePet] Falha ao trazer a janela do projeto", error);
+      return false;
     }
-    if (found) return;
-    // Some sozinho (quem clicou quer o mascote quieto), a menos que outra sessão ainda espere com a lâmpada acesa.
-    const stillWaiting = this.shown.state === "lampada" && canSpeak(this.prefs) ? this.shown.message : null;
-    const detail = stillWaiting ?? request;
-    const message = detail === null ? FOCUS_FAILED_MESSAGE : `${FOCUS_FAILED_MESSAGE} ${detail}`;
-    this.bubble.show(message, { sticky: stillWaiting !== null, announce: !this.prefs.naoPerturbe });
   }
 
   private showCatalogStep(anim: AnimName): void {
@@ -244,7 +300,9 @@ export class PetController {
     this.bubble.show(ANIM_LABELS[anim], QUIET);
     // A etapa é curta: na demonstração eles já surgem trabalhando.
     if (anim === "ajudantes" && this.machine.helpers().length === 0) this.view.setHelpers(DEMO_HELPERS, false);
-    else this.showHelpers();
+    else this.showCompany();
+    // O confete da demonstração é o de uma tarefa longa.
+    if (anim === "feliz") this.view.setFlag(true, true);
     this.tourTimer = this.scheduler.setTimeout(() => this.advanceCatalog(), CATALOG_STEP_MS);
   }
 

@@ -6,10 +6,14 @@ import {
   HELPERS_MESSAGE,
   helloMessage,
   notificationMessage,
+  othersWaitingMessage,
   permissionMessage,
+  readySpeech,
+  type Speech,
   STUMBLE_MESSAGE,
   toolMessage,
 } from "./messages";
+import { ReadyTasks } from "./readyTasks";
 
 export interface ClaudeEvent {
   sessionId: string;
@@ -72,12 +76,11 @@ export function isAnimName(value: string): value is AnimName {
   return (ANIM_CATALOG as readonly string[]).includes(value);
 }
 
-export interface Output {
+export interface Output extends Speech {
   state: PetState;
   anim: AnimName;
   /** Animação tocada uma vez antes de `anim`. */
   intro: AnimName | null;
-  message: string | null;
 }
 
 export interface PetOptions {
@@ -91,6 +94,8 @@ export interface PetOptions {
   staleWorkMs: number;
   /** A partir desta duração, o fim do turno merece confete; antes, só um sorriso. */
   longTurnMs: number;
+  /** A partir desta duração, a tarefa que acaba deixa a bandeirinha, até o usuário ver. */
+  readyTurnMs: number;
   /** Sem eventos por este tempo, o ajudante é dado como encerrado. */
   staleHelperMs: number;
 }
@@ -105,6 +110,7 @@ const DEFAULT_OPTIONS: PetOptions = {
   staleLampMs: 30 * MINUTE_MS,
   staleWorkMs: 15 * MINUTE_MS,
   longTurnMs: MINUTE_MS,
+  readyTurnMs: 5 * MINUTE_MS,
   staleHelperMs: 10 * MINUTE_MS,
 };
 
@@ -112,6 +118,10 @@ const DEFAULT_SESSION = "default";
 /** Sessão sem eventos por mais que isso é descartada do mapa. */
 const SESSION_TTL_MS = 30 * MINUTE_MS;
 const MAX_SESSIONS = 32;
+/** De quantas conversas o mascote guarda o projeto e a conta do tempo. */
+const MAX_CONVERSATIONS = 256;
+/** Por quanto tempo o mascote diz que uma tarefa longa acabou; depois, fica só a bandeirinha. */
+const READY_SPEECH_MS = 9_000;
 
 type SessionState = Exclude<PetState, "dormindo" | "desconectado">;
 
@@ -160,6 +170,10 @@ interface Session {
   resumesAfterCompact: boolean;
   /** Quando o turno (do pedido ao fim da resposta) começou; null fora de um turno. */
   turnStartedAt: number | null;
+  /** Quanto o Claude já trabalhou, em turnos que acabaram, desde o último pedido (ele pode continuar sozinho). */
+  workedMs: number;
+  /** O fim da tarefa já teve a bandeirinha: o lembrete de que ele espera a resposta seria um segundo aviso. */
+  endAnnounced: boolean;
   /** Ferramentas que falharam em seguida, sem nenhuma dar certo no meio. */
   failures: number;
   /** O usuário clicou na lâmpada: ela se apaga e só volta com um pedido novo. */
@@ -168,10 +182,14 @@ interface Session {
   askedTool: string | null;
 }
 
-type View = Pick<Output, "state" | "anim" | "message">;
+/** A conta do tempo de uma tarefa. */
+type Turn = Pick<Session, "turnStartedAt" | "workedMs">;
+
+type View = Omit<Output, "intro">;
 type SessionView = View & { state: SessionState };
 
 interface Ranked {
+  key: string;
   view: SessionView;
   seq: number;
   session: Session;
@@ -190,6 +208,11 @@ interface SetEffect {
   failures?: number;
   /** Um pedido do usuário: o turno começa agora, mesmo que o anterior não tenha avisado o fim. */
   startsTurn?: boolean;
+  /** O Claude parou, mas a tarefa não acabou: o turno continua contando. */
+  keepsTurn?: boolean;
+  /** undefined: mantém, ou zera se o turno acabou ou começou. */
+  workedMs?: number;
+  endAnnounced?: boolean;
 }
 
 type Effect = SetEffect | { kind: "touch"; failures?: number } | { kind: "end" };
@@ -200,7 +223,7 @@ function set(
   state: SessionState,
   anim: AnimName | null,
   message: string | null | undefined,
-  extra: Partial<Pick<SetEffect, "intro" | "resumesAfterCompact" | "failures" | "startsTurn">> = {},
+  extra: Partial<Omit<SetEffect, "kind" | "state" | "anim" | "message">> = {},
 ): SetEffect {
   return { kind: "set", state, anim, message, intro: null, ...extra };
 }
@@ -266,14 +289,10 @@ function toolFailureEffect(prev: Session | undefined): Effect {
   return set("trabalhando", null, STUMBLE_MESSAGE, { intro: "tropeco", failures });
 }
 
-function turnEndEffect(prev: Session | undefined, t: number, longTurnMs: number): Effect {
-  const startedAt = prev?.turnStartedAt ?? t;
-  return set("comemorando", t - startedAt >= longTurnMs ? "feliz" : "sorrir", "Pronto!");
-}
-
 /** Início do turno depois do efeito: o trabalho o abre, a espera pelo usuário o mantém e o fim o fecha. */
-function turnStart({ state, startsTurn }: SetEffect, prev: Session | undefined, t: number): number | null {
+function turnStart({ state, startsTurn, keepsTurn }: SetEffect, prev: Turn | undefined, t: number): number | null {
   if (startsTurn) return t;
+  if (keepsTurn) return prev?.turnStartedAt ?? null;
   if (TURN_ENDED.has(state)) return null;
   return prev?.turnStartedAt ?? (state === "lampada" ? null : t);
 }
@@ -298,8 +317,8 @@ function sessionStartEffect(folder: string | null, prev: Session | undefined, t:
   return set("ocioso", "ocioso", helloMessage(folder), { intro: "acenar" });
 }
 
-/** Traduz um evento na tabela da ficha. null = evento ignorado. */
-function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number, longTurnMs: number): Effect | null {
+/** Traduz um evento na tabela da ficha (menos o Stop: `turnEnd`). null = evento ignorado. */
+function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number): Effect | null {
   if (isLate(ev.event, prev, t)) return { kind: "touch" };
   // O que acaba durante a compactação não a interrompe.
   if (isCompacting(prev) && CLOSING_EVENTS.has(ev.event)) return { kind: "touch" };
@@ -327,8 +346,6 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number, longTu
       return notificationEffect(ev.notificationType, prev);
     case "PreCompact":
       return compactEffect(ev.trigger, prev);
-    case "Stop":
-      return turnEndEffect(prev, t, longTurnMs);
     case "StopFailure":
       return set("erro", "erro", failureMessage(ev.detail));
     case "Interrupt":
@@ -394,12 +411,19 @@ function isAnswer({ event, toolName }: ClaudeEvent, request: Session, t: number)
 const helperKey = (session: string, agentId: string): string => `${session}\n${agentId}`;
 /** A chave do pedido sem dono de uma sessão. */
 const unownedKey = (session: string): string => helperKey(session, "");
+/** A conversa de uma chave, seja a dela ou a do pedido de um ajudante. */
+const conversationOf = (key: string): string => key.split("\n", 1)[0] ?? key;
 
 export class PetMachine {
   private options: PetOptions;
   /** As sessões do Claude Code e, com a chave do ajudante, os pedidos que os ajudantes fizeram ao usuário. */
   private readonly sessions = new Map<string, Session>();
   private readonly roster: HelperRoster;
+  private readonly ready = new ReadyTasks();
+  /** A pasta em que cada conversa começou: a dos eventos muda quando o Claude entra em outra. */
+  private readonly projects = new Map<string, string>();
+  /** A conta das conversas esquecidas no meio de uma tarefa (um comando longo, uma aprovação que demorou). */
+  private readonly pausedTurns = new Map<string, Turn>();
   private seq = 0;
   /** Quando cada sessão encerrada há pouco acabou: um evento atrasado não pode recriá-la. */
   private readonly endedAt = new Map<string, number>();
@@ -407,8 +431,8 @@ export class PetMachine {
   private restBase: number;
   /** Mensagem exibida enquanto não há sessões ("Tchau!"). */
   private restMessage: string | null = null;
-  /** Última mensagem mostrada por um evento; o clique no mascote a repete. */
-  private lastMessage: string | null = null;
+  /** O que foi dito por último por causa de um evento; o clique no mascote o repete. */
+  private lastSpeech: Speech = { message: null };
   /** Por que não há ligação com o Claude Code, para o balão; null: há. */
   private offlineReason: string | null = null;
   private shown: View;
@@ -446,7 +470,7 @@ export class PetMachine {
     const next = this.view();
     // Era a última sessão, e continua sem ligação: não há tchau nem frase a repetir depois.
     const offline = next.state === "desconectado";
-    if (next.message !== null && !offline) this.lastMessage = next.message;
+    if (next.message !== null && !offline) this.lastSpeech = { message: next.message, title: next.title };
     // Com a lâmpada já acesa, nenhuma intro (nem de outra sessão) a apaga e acende de novo.
     const staysLit = this.shown.state === "lampada" && next.state === "lampada";
     const shownIntro = offline ? null : wasAsleep ? "espreguicar" : staysLit ? null : intro;
@@ -467,7 +491,7 @@ export class PetMachine {
   poke(): Output | null {
     const view = this.view();
     if (isAsleep(view.state) || view.state === "lampada" || view.state === "desconectado") return null;
-    return { ...view, message: view.message ?? this.lastMessage, intro: "pulo" };
+    return { ...view, ...(view.message === null ? this.lastSpeech : {}), intro: "pulo" };
   }
 
   /** Duplo clique: acorda com espreguicar e zera o descanso. null quando já está acordado. */
@@ -479,16 +503,40 @@ export class PetMachine {
     return { ...this.shown, intro: "espreguicar" };
   }
 
-  /** O usuário viu o pedido: apaga a lâmpada da sessão que manda na exibição. null sem lâmpada acesa. */
+  /** O usuário viu os pedidos da conversa que manda na exibição: a lâmpada dela se apaga. null sem lâmpada acesa. */
   acknowledge(): Output | null {
     const top = this.top();
     if (top?.view.state !== "lampada") return null;
-    top.session.acknowledged = true;
+    for (const [key, request] of this.sessions) {
+      if (request.state === "lampada" && conversationOf(key) === conversationOf(top.key)) request.acknowledged = true;
+    }
     this.restBase = this.now();
     this.shown = this.view();
+    const { state, anim } = this.shown;
     // Parado depois do clique, o mascote não repete no balão uma saudação antiga.
-    const message = this.shown.state === "ocioso" ? null : this.shown.message;
-    return { ...this.shown, message, intro: null };
+    return state === "ocioso" ? { state, anim, message: null, intro: null } : { ...this.shown, intro: null };
+  }
+
+  /** Há uma tarefa longa pronta que o usuário ainda não viu? A bandeirinha só sobe depois do confete. */
+  hasFlag(): boolean {
+    return this.ready.hasOlderThan(this.options.celebrateMs, this.now());
+  }
+
+  /** O usuário viu a tarefa pronta mais recente: o mascote diz qual era, e acorda se dormia. null sem nenhuma. */
+  collectReady(): Output | null {
+    const task = this.ready.newest();
+    if (task === null) return null;
+    this.ready.drop(task.session);
+    const session = this.sessions.get(task.session);
+    if (session !== undefined) session.workedMs = 0;
+    this.pausedTurns.delete(task.session);
+    const intro = isAsleep(this.view().state) ? "espreguicar" : null;
+    this.restBase = this.now();
+    this.restMessage = null;
+    this.shown = this.view();
+    const speech = readySpeech(task.project, task.tookMs, this.ready.size);
+    this.lastSpeech = { message: speech.message, title: speech.title };
+    return { ...this.shown, ...speech, intro };
   }
 
   /**
@@ -502,8 +550,10 @@ export class PetMachine {
     this.offlineReason = reason;
     if (reason !== null) {
       this.sessions.clear();
+      this.pausedTurns.clear();
       this.roster.clear();
-      this.lastMessage = null;
+      this.ready.clear();
+      this.lastSpeech = { message: null };
     }
     if (isBack) {
       this.restBase = this.now();
@@ -544,20 +594,50 @@ export class PetMachine {
   private mainChange(ev: ClaudeEvent, session: string, t: number): Change | null {
     if (ev.event === "Notification") return this.notificationChange(ev, session, unownedKey(session), t);
     const prev = this.sessions.get(session);
-    const effect = effectFor(ev, prev, t, this.options.longTurnMs);
+    const project = this.projectOf(session, ev);
+    const effect = ev.event === "Stop" ? this.turnEnd(session, project, t) : effectFor(ev, prev, t);
     if (effect === null) return null;
     this.sessions.delete(unownedKey(session));
     this.settleHelpers(ev.event, session, prev, t);
-    return { key: session, effect, project: ev.project ?? null };
+    return { key: session, effect, project };
+  }
+
+  /** O projeto de uma conversa: a primeira pasta que ela disse, até ela acabar. */
+  private projectOf(session: string, { project }: ClaudeEvent): string | null {
+    const known = this.projects.get(session);
+    if (known !== undefined || project === null || project === undefined) return known ?? null;
+    this.projects.set(session, project);
+    dropOldest(this.projects);
+    return project;
+  }
+
+  /**
+   * Fim da resposta. Com ajudantes ainda trabalhando a tarefa não acabou: o Claude continua quando eles
+   * terminarem. A que levou `readyTurnMs` ou mais deixa a bandeirinha.
+   */
+  private turnEnd(session: string, project: string | null, t: number): SetEffect {
+    const turn = this.turnOf(session);
+    const turnMs = t - (turn?.turnStartedAt ?? t);
+    const keepsTurn = this.roster.working(t, session).length > 0;
+    const workedMs = (turn?.workedMs ?? 0) + (keepsTurn ? 0 : turnMs);
+    const isReady = !keepsTurn && workedMs >= this.options.readyTurnMs;
+    if (isReady) this.ready.add({ session, project, tookMs: workedMs, endedAt: t });
+    const anim = isReady || turnMs >= this.options.longTurnMs ? "feliz" : "sorrir";
+    return set("comemorando", anim, "Pronto!", { keepsTurn, workedMs, endAnnounced: isReady });
+  }
+
+  private turnOf(session: string): Turn | undefined {
+    return this.sessions.get(session) ?? this.pausedTurns.get(session);
   }
 
   /** Um aviso vale para o pedido que estiver aceso, do Claude ou de um ajudante; `requestKey`: onde acender um novo. */
   private notificationChange(ev: ClaudeEvent, session: string, requestKey: string, t: number): Change | null {
     const main = this.sessions.get(session);
-    const effect = effectFor(ev, this.pendingRequest(session, ev.notificationType) ?? main, t, this.options.longTurnMs);
+    if (ev.notificationType === "idle_prompt" && main?.endAnnounced) return null;
+    const effect = effectFor(ev, this.pendingRequest(session, ev.notificationType) ?? main, t);
     if (effect === null) return null;
     const isRequest = effect.kind === "set" && UNOWNED_NOTIFICATIONS.has(ev.notificationType);
-    return { key: isRequest ? requestKey : session, effect, project: ev.project ?? main?.project ?? null };
+    return { key: isRequest ? requestKey : session, effect, project: this.projectOf(session, ev) };
   }
 
   /** O que o evento principal diz dos ajudantes: um pedido novo ou uma interrupção responde ao que eles pediam. */
@@ -573,7 +653,7 @@ export class PetMachine {
     const key = helperKey(session, agentId);
     const prev = this.sessions.get(session);
     // O agente pode trabalhar numa cópia do projeto, em outra pasta: a janela a trazer é a da sessão.
-    const project = prev?.project ?? ev.project ?? null;
+    const project = this.projects.get(session) ?? ev.project ?? null;
     const known = this.trackHelper(ev, session, key, t);
     if (ev.event === "Notification") {
       const change = this.notificationChange(ev, session, key, t);
@@ -630,12 +710,14 @@ export class PetMachine {
 
   private apply({ key, effect, project, askedTool = null }: Change, t: number): AnimName | null {
     const prev = this.sessions.get(key);
+    const turn = this.turnOf(key);
+    this.pausedTurns.delete(key);
     switch (effect.kind) {
       case "end":
         return this.endSession(key, t);
       case "touch":
         this.sessions.set(key, {
-          ...(prev ?? newSession(t)),
+          ...(prev ?? { ...newSession(t), turnStartedAt: turn?.turnStartedAt ?? null, workedMs: turn?.workedMs ?? 0 }),
           project: project ?? prev?.project ?? null,
           lastEventAt: t,
           seq: ++this.seq,
@@ -644,6 +726,8 @@ export class PetMachine {
         return null;
       case "set":
         this.endedAt.delete(key);
+        // A conversa voltou a trabalhar, pediu algo ou foi interrompida: "terminei" não vale mais.
+        if (effect.state !== "comemorando") this.ready.drop(conversationOf(key));
         this.sessions.set(key, {
           state: effect.state,
           anim: effect.anim ?? (prev?.state === "trabalhando" ? prev.anim : "trabalhando"),
@@ -653,7 +737,9 @@ export class PetMachine {
           lastEventAt: t,
           seq: ++this.seq,
           resumesAfterCompact: effect.resumesAfterCompact ?? false,
-          turnStartedAt: turnStart(effect, prev, t),
+          turnStartedAt: turnStart(effect, turn, t),
+          workedMs: effect.workedMs ?? (effect.startsTurn || TURN_ENDED.has(effect.state) ? 0 : (turn?.workedMs ?? 0)),
+          endAnnounced: effect.endAnnounced ?? false,
           failures: effect.failures ?? (TURN_ENDED.has(effect.state) ? 0 : (prev?.failures ?? 0)),
           acknowledged: false,
           askedTool,
@@ -665,12 +751,20 @@ export class PetMachine {
   /** Descarta sessões paradas e, passando de MAX_SESSIONS, as menos recentes. */
   private pruneSessions(t: number): void {
     for (const [key, session] of this.sessions) {
-      if (t - session.lastEventAt > SESSION_TTL_MS) this.sessions.delete(key);
+      if (t - session.lastEventAt > SESSION_TTL_MS) this.forget(key, session);
     }
     while (this.sessions.size > MAX_SESSIONS) {
       const oldest = [...this.sessions].reduce((a, b) => (b[1].seq < a[1].seq ? b : a));
-      this.sessions.delete(oldest[0]);
+      this.forget(...oldest);
     }
+  }
+
+  /** Tira a sessão da tela. Se ela voltar no meio da tarefa, a conta do tempo continua. */
+  private forget(key: string, { turnStartedAt, workedMs }: Session): void {
+    this.sessions.delete(key);
+    if (turnStartedAt === null && workedMs === 0) return;
+    this.pausedTurns.set(key, { turnStartedAt, workedMs });
+    dropOldest(this.pausedTurns);
   }
 
   private forgetEnded(t: number): void {
@@ -684,6 +778,8 @@ export class PetMachine {
     this.sessions.delete(key);
     this.dropRequests(key);
     this.roster.forget(key);
+    this.ready.drop(key);
+    this.projects.delete(key);
     if (this.sessions.size > 0) return null;
     // Sem sessões: dorme na hora, com o "Tchau!" no balão por `goodbyeMs`.
     this.restBase = t - this.options.sleepAfterMs;
@@ -695,16 +791,34 @@ export class PetMachine {
   private top(): Ranked | null {
     const t = this.now();
     let best: Ranked | null = null;
-    for (const session of this.sessions.values()) {
+    for (const [key, session] of this.sessions) {
       const view = this.effective(session, t);
-      if (best === null || outranks(view, session.seq, best)) best = { view, seq: session.seq, session };
+      if (best === null || outranks(view, session.seq, best)) best = { key, view, seq: session.seq, session };
     }
     return best;
   }
 
   private view(): View {
-    const top = this.top()?.view ?? this.resting();
-    return top.state === "ocioso" ? this.withSleep(top, this.now()) : top;
+    const t = this.now();
+    const top = this.top();
+    if (top?.view.state === "lampada") {
+      return { ...top.view, title: top.session.project ?? undefined, note: this.othersWaiting(t) };
+    }
+    const view = top?.view ?? this.resting();
+    const shown = view.state === "ocioso" ? this.withSleep(view, t) : view;
+    if (shown.state !== "ocioso" && shown.state !== "comemorando") return shown;
+    const task = this.ready.newest();
+    if (task === null || t - task.endedAt >= READY_SPEECH_MS) return shown;
+    return { ...shown, ...readySpeech(task.project, task.tookMs, this.ready.size - 1) };
+  }
+
+  /** Quantas conversas esperam o usuário além da que está no balão; os pedidos de uma mesma conversa contam uma vez. */
+  private othersWaiting(t: number): string | undefined {
+    const waiting = new Set<string>();
+    for (const [key, session] of this.sessions) {
+      if (this.effective(session, t).state === "lampada") waiting.add(conversationOf(key));
+    }
+    return waiting.size > 1 ? othersWaitingMessage(waiting.size - 1) : undefined;
   }
 
   /** Sem sessões: desconectado, se não há ligação; senão, ocioso (e depois dormindo). */
@@ -735,6 +849,13 @@ export class PetMachine {
   }
 }
 
+function dropOldest(conversations: Map<string, unknown>): void {
+  for (const oldest of conversations.keys()) {
+    if (conversations.size <= MAX_CONVERSATIONS) return;
+    conversations.delete(oldest);
+  }
+}
+
 function newSession(t: number): Session {
   return {
     state: "ocioso",
@@ -746,6 +867,8 @@ function newSession(t: number): Session {
     seq: 0,
     resumesAfterCompact: false,
     turnStartedAt: null,
+    workedMs: 0,
+    endAnnounced: false,
     failures: 0,
     acknowledged: false,
     askedTool: null,
@@ -763,5 +886,5 @@ export function isAsleep(state: PetState): boolean {
 }
 
 function sameView(a: View, b: View): boolean {
-  return a.state === b.state && a.anim === b.anim && a.message === b.message;
+  return a.state === b.state && a.anim === b.anim && a.message === b.message && a.title === b.title && a.note === b.note;
 }

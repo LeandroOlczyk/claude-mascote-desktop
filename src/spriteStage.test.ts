@@ -58,7 +58,7 @@ const context = (canvas: { name: string }) => ({
 });
 
 function fakeCanvas(name: string): HTMLCanvasElement {
-  const canvas = { name, style: {}, getContext: () => ctx };
+  const canvas = { name, style: {}, getContext: () => ctx, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
   const ctx = context(canvas);
   return canvas as unknown as HTMLCanvasElement;
 }
@@ -244,6 +244,71 @@ describe("ajudantes", () => {
     sprite.play("alerta");
     expect(names()).toEqual(["corpo", "lampada"]);
     expect(log).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("ajudante_acenando"));
+    log.mockRestore();
+  });
+});
+
+describe("bandeirinha de tarefa pronta", () => {
+  const names = () => drawn.map(({ source, at }) => (source.name === "objetos" ? objectNames.get(at) : "corpo"));
+
+  it("sobe uma vez, em passos, e fica parada atrás do corpo, sem timer; ao sair, some", () => {
+    sprite.setReducedMotion(false);
+    sprite.play("ocioso");
+    sprite.setFlag(true, true);
+    expect(names()).toEqual(["bandeira_subindo:0", "corpo"]);
+    pass(140);
+    expect(names()).toEqual(["bandeira_subindo:1", "corpo"]);
+    pass(140);
+    expect(names()).toEqual(["bandeira:0", "corpo"]);
+    expect(vi.getTimerCount()).toBe(1); // o do corpo
+    sprite.setFlag(true, true);
+    expect(names()).toEqual(["bandeira:0", "corpo"]);
+    sprite.setFlag(false, true);
+    expect(names()).toEqual(["corpo"]);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("sem animação e com movimento reduzido já aparece erguida", () => {
+    sprite.setFlag(true, false);
+    expect(names()).toEqual(["bandeira:0", "corpo"]);
+    sprite.setFlag(false, false);
+    sprite.setReducedMotion(true);
+    sprite.setFlag(true, true);
+    expect(names()).toEqual(["bandeira:0", "corpo"]);
+  });
+
+  it("continua erguida ao dormir, trabalhar, trocar a cor ou a skin, atrás dos ajudantes", () => {
+    sprite.setFlag(true, true);
+    pass(1_000);
+    sprite.play("dormindo");
+    expect(names()[0]).toBe("bandeira:0");
+    show("azul", 4);
+    expect(names()[0]).toBe("bandeira:0");
+    sprite.setSkin({ ...skin }, layout, 3, "azul");
+    sprite.setHelpers([{ id: "a", activity: "pensando" }], false);
+    expect(names().slice(0, 3)).toEqual(["bandeira:0", "ajudante_pensando:0", "corpo"]);
+  });
+
+  it("sem a arte dela, não aparece", () => {
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota");
+    sprite.setFlag(true, true);
+    expect(names()).toEqual(["corpo"]);
+    show();
+    expect(names()).toEqual(["bandeira:0", "corpo"]);
+  });
+
+  it("o clique vale nela só enquanto está na tela", () => {
+    // Sem poder ler os pixels, vale o quadro inteiro.
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+    const side = computeLayout({ ...skin.config, quadro: [48, 48] }, skin.common, "left");
+    const flag = { ...side.flag!, x: side.flag!.x - 20 }; // fora do quadro do corpo, para não confundir os dois
+    sprite.setSkin({ ...skin }, { ...side, flag }, 3, "terracota");
+    const at = [(flag.x + 4) * 3, (flag.y + 10) * 3] as const;
+    expect(sprite.hitTest(...at)).toBe(false);
+    sprite.setFlag(true, false);
+    expect(sprite.hitTest(...at)).toBe(true);
+    expect(sprite.hitTest(at[0], (flag.y - 3) * 3)).toBe(false);
     log.mockRestore();
   });
 });

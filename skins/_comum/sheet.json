@@ -2177,6 +2177,72 @@
         "h": 9
       },
       "duration": 1000
+    },
+    {
+      "filename": "bandeira_0",
+      "frame": {
+        "x": 0,
+        "y": 445,
+        "w": 9,
+        "h": 27
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 9,
+        "h": 27
+      },
+      "sourceSize": {
+        "w": 9,
+        "h": 27
+      },
+      "duration": 1000
+    },
+    {
+      "filename": "bandeira_subindo_0",
+      "frame": {
+        "x": 0,
+        "y": 472,
+        "w": 9,
+        "h": 27
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 9,
+        "h": 27
+      },
+      "sourceSize": {
+        "w": 9,
+        "h": 27
+      },
+      "duration": 140
+    },
+    {
+      "filename": "bandeira_subindo_1",
+      "frame": {
+        "x": 9,
+        "y": 472,
+        "w": 9,
+        "h": 27
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 9,
+        "h": 27
+      },
+      "sourceSize": {
+        "w": 9,
+        "h": 27
+      },
+      "duration": 140
     }
   ],
   "meta": {
@@ -2186,7 +2252,7 @@
     "format": "RGBA8888",
     "size": {
       "w": 216,
-      "h": 445
+      "h": 499
     },
     "scale": "1",
     "frameTags": [
@@ -2326,6 +2392,18 @@
         "name": "ajudantes_extras",
         "from": 90,
         "to": 98,
+        "direction": "forward"
+      },
+      {
+        "name": "bandeira",
+        "from": 99,
+        "to": 99,
+        "direction": "forward"
+      },
+      {
+        "name": "bandeira_subindo",
+        "from": 100,
+        "to": 101,
         "direction": "forward"
       }
     ]

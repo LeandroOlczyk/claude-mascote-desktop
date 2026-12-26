@@ -786,6 +786,24 @@ const AJUDANTES = [
   .map((animacao) => ({ ...animacao, largura: TAMANHO_AJUDANTE, altura: TAMANHO_AJUDANTE }))
   .concat(objeto('ajudantes_extras', 13, 9, Array(9).fill(1000), desenharExtras));
 
+// ---------- Bandeirinha de tarefa pronta (skins/_comum) ----------
+// De chegada, quadriculada: sobe uma vez, em passos, e fica parada ao lado do corpo (src/layout.ts).
+// O quadro acaba na mesma linha do quadro do corpo, com o mastro fincado no chão dele.
+const LARGURA_BANDEIRA = 9;
+const ALTURA_BANDEIRA = 27;
+const CHAO_BANDEIRA = 24;
+
+function desenharBandeira(c, mastro) {
+  const topo = CHAO_BANDEIRA - mastro;
+  retangulo(c, 7, topo, 7, CHAO_BANDEIRA - 1, MARROM);
+  retangulo(c, 1, topo, 6, topo + 5, (x, y) => ((((x - 1) >> 1) + ((y - topo) >> 1)) % 2 === 0 ? BRANCO : CONTORNO));
+  contornar(c);
+}
+
+const bandeira = (tag, mastros, duracao) =>
+  objeto(tag, LARGURA_BANDEIRA, ALTURA_BANDEIRA, mastros.map(() => duracao), (c, passo) => desenharBandeira(c, mastros[passo]));
+const BANDEIRA = [bandeira('bandeira', [23], 1000), bandeira('bandeira_subindo', [9, 16], 140)];
+
 // ---------- Onde cada objeto aparece ----------
 // O deslocamento leva a âncora (centro da base do quadro) para `ponto + deslocamento`.
 // O notebook fica em frente ao corpo, no chão, centrado: cobre a barriga e as pernas, nunca os olhos.
@@ -1025,7 +1043,7 @@ gravar(join(PASTA_SKIN, 'sheet.png'), codificarPng(folhaCorpo.folha));
 gravar(join(PASTA_SKIN, 'sheet.json'), json(folhaCorpo.json));
 gravar(join(PASTA_SKIN, 'skin.json'), json(SKIN));
 
-const folhaObjetos = montarFolha([...objetosRenderizados, ...renderizar(AJUDANTES)]);
+const folhaObjetos = montarFolha([...objetosRenderizados, ...renderizar([...AJUDANTES, ...BANDEIRA])]);
 gravar(join(PASTA_COMUM, 'sheet.png'), codificarPng(folhaObjetos.folha));
 gravar(join(PASTA_COMUM, 'sheet.json'), json(folhaObjetos.json));
 gravar(join(PASTA_COMUM, 'objetos.json'), json(objetosJson));

@@ -5,6 +5,7 @@ import type { Corner } from "./contracts";
 import type { Point } from "./json";
 import {
   boundingBox,
+  flagRect,
   type HelperSide,
   helperHome,
   helperRects,
@@ -32,7 +33,13 @@ export interface PetLayout {
   helperSlots: readonly Rect[];
   /** O x atrás do corpo, de onde os ajudantes saem. */
   helperHome: number;
+  /** Onde fica a bandeirinha de tarefa pronta; null se o `_comum` não a tem. */
+  flag: Rect | null;
 }
+
+/** As tags da bandeirinha em `_comum`: erguida e subindo. */
+export const FLAG_TAG = "bandeira";
+export const FLAG_RISING_TAG = "bandeira_subindo";
 
 function tagSize(animations: Animations, tag: string): Size | null {
   const frames = animations.get(tag);
@@ -54,13 +61,17 @@ export function computeLayout(
           overlayRects(config, list, (tag) => tagSize(common.animations, tag)),
         );
   const helpers = helperRects({ w, h }, side);
-  const box = boundingBox([bodyRect, ...objects, ...helpers]);
+  const flagSize = common === null ? null : tagSize(common.animations, FLAG_TAG);
+  const flag = flagSize === null ? null : flagRect({ w, h }, flagSize);
+  const box = boundingBox([bodyRect, ...objects, ...helpers, ...(flag === null ? [] : [flag])]);
+  const inCanvas = (rect: Rect): Rect => ({ ...rect, x: rect.x - box.x, y: rect.y - box.y });
   return {
     width: box.w,
     height: box.h,
     body: [0 - box.x, 0 - box.y], // 0 - x evita o -0
-    helperSlots: helpers.map((rect) => ({ ...rect, x: rect.x - box.x, y: rect.y - box.y })),
+    helperSlots: helpers.map(inCanvas),
     helperHome: helperHome(0 - box.x, w),
+    flag: flag === null ? null : inCanvas(flag),
   };
 }
 

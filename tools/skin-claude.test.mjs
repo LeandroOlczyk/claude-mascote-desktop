@@ -50,6 +50,9 @@ const TAGS_AJUDANTES = {
   ajudantes_extras: 9, // "+1" a "+9"
 };
 
+// A bandeirinha de tarefa pronta: parada e subindo.
+const TAGS_BANDEIRA = { bandeira: 1, bandeira_subindo: 2 };
+
 const MAXIMO_OBJETO = 24;
 const PONTOS_VALIDOS = ['cabeca', 'mao'];
 
@@ -141,7 +144,7 @@ describe('skins/_comum', () => {
   });
 
   test('cada tag do sheet.json tem de 1 a 6 quadros (9 nos ajudantes) de até 24×24 dentro da imagem', () => {
-    for (const tag of sheet.meta.frameTags) {
+    for (const tag of sheet.meta.frameTags.filter(({ name }) => !(name in TAGS_BANDEIRA))) {
       const quadros = quadrosDaTag(sheet, tag);
       if (tag.name in TAGS_AJUDANTES) assert.equal(quadros.length, TAGS_AJUDANTES[tag.name], tag.name);
       else assert.ok(quadros.length >= 1 && quadros.length <= 6, `${tag.name}: ${quadros.length} quadros`);
@@ -149,6 +152,17 @@ describe('skins/_comum', () => {
         assert.ok(quadro.frame.w <= MAXIMO_OBJETO && quadro.frame.h <= MAXIMO_OBJETO, `${tag.name}: quadro maior que 24×24`);
         assert.ok(Number.isInteger(quadro.duration) && quadro.duration > 0, `${tag.name}: duration em ms`);
         assertDentro(quadro, png, tag.name);
+      }
+    }
+  });
+
+  test('a bandeirinha fica parada (um quadro só), sobe em dois passos e não aumenta o quadro do corpo', () => {
+    for (const [nome, quantidade] of Object.entries(TAGS_BANDEIRA)) {
+      const quadros = quadrosDaTag(sheet, tagPorNome(sheet, nome));
+      assert.equal(quadros.length, quantidade, nome);
+      for (const quadro of quadros) {
+        assert.deepEqual([quadro.frame.w, quadro.frame.h], [9, 27], nome);
+        assertDentro(quadro, png, nome);
       }
     }
   });
@@ -164,10 +178,10 @@ describe('skins/_comum', () => {
     });
   }
 
-  test('os 14 objetos existem e são usados, e o resto são os ajudantes (nada sobrando em _comum)', () => {
+  test('os 14 objetos existem e são usados, e o resto são os ajudantes e a bandeirinha (nada sobrando em _comum)', () => {
     const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao', 'tomada'];
     const nomes = sheet.meta.frameTags.map((t) => t.name);
-    assert.deepEqual([...nomes].sort(), [...esperados, ...Object.keys(TAGS_AJUDANTES)].sort());
+    assert.deepEqual([...nomes].sort(), [...esperados, ...Object.keys(TAGS_AJUDANTES), ...Object.keys(TAGS_BANDEIRA)].sort());
     const usados = new Set(Object.values(objetos).flatMap((lista) => lista.flatMap((o) => [o.tag, o.abertura ?? o.tag])));
     assert.deepEqual([...usados].sort(), [...esperados].sort());
   });

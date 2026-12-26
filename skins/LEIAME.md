@@ -79,6 +79,10 @@ Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajuda
 
 Cada agente que o Claude chama vira um pet pequeno ao lado do mascote, igual em todas as skins. A arte dele também fica em `_comum/sheet.png` (24×24, com os pés 2 px acima da base) e não entra no `objetos.json`: `ajudante_indo_esquerda`, `ajudante_indo_direita`, `ajudante_acenando`, `ajudante_abrindo` (o notebook), `ajudante_escrevendo`, `ajudante_comando`, `ajudante_procurando`, `ajudante_pensando` e `ajudantes_extras` (9 quadros, de "+1" a "+9"). Sem essas tags, os ajudantes não aparecem.
 
+### Bandeirinha de tarefa pronta
+
+Também é igual em todas as skins e fica em `_comum/sheet.png`, fora do `objetos.json`: `bandeira` (parada) e `bandeira_subindo` (toca uma vez, antes dela), com quadros do mesmo tamanho. Ela é desenhada atrás do corpo, encostada no canto inferior esquerdo do quadro dele: deixe livres os 9 px da esquerda, do meio para baixo.
+
 ## Testar
 
 1. Depois de copiar a pasta, **feche o ClaudePet (bandeja > Sair) e abra de novo**: a lista de personagens do menu é montada quando o app abre.
