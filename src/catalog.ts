@@ -5,6 +5,35 @@ import { ANIM_CATALOG, type AnimName } from "./stateMachine";
 /** Quanto tempo cada animação fica em cena. */
 export const CATALOG_STEP_MS = 2_000;
 
+/** O nome de cada animação no balão. */
+export const ANIM_LABELS: Readonly<Record<AnimName, string>> = {
+  ocioso: "Esperando",
+  olhar_esquerda: "Olhando para a esquerda",
+  olhar_direita: "Olhando para a direita",
+  acenar: "Acenando",
+  pensando: "Pensando",
+  trabalhando: "Trabalhando",
+  martelando: "Rodando um comando",
+  escrevendo: "Editando um arquivo",
+  investigando: "Procurando nos arquivos",
+  internet: "Pesquisando na internet",
+  ajudantes: "Chamando ajudantes",
+  organizando: "Organizando a memória",
+  acender: "Acendendo a lâmpada",
+  alerta: "Precisando de você",
+  sorrir: "Sorrindo",
+  feliz: "Comemorando",
+  tropeco: "Tropeçando",
+  erro: "Deu erro",
+  susto: "Levando um susto",
+  dormindo: "Dormindo",
+  espreguicar: "Espreguiçando",
+  tchau: "Dando tchau",
+  pendurado: "Pendurado",
+  pulo: "Pulando",
+  desconectado: "Desligado do Claude",
+};
+
 export class CatalogTour {
   private index: number | null = null;
 
@@ -41,9 +70,4 @@ export class CatalogTour {
     if (anim === undefined) throw new RangeError("O catálogo de animações está vazio.");
     return anim;
   }
-}
-
-/** Texto do balão: "martelando (work_bash)". A tag mostra se a skin cai num fallback. */
-export function catalogLabel(anim: AnimName, tag: string | null): string {
-  return tag === null ? anim : `${anim} (${tag})`;
 }

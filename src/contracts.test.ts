@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SETTINGS,
+  isConnectionPayload,
   isDragPayload,
   isHooksReinstalledPayload,
   isMenuActionPayload,
@@ -63,6 +64,14 @@ describe("payloads de eventos", () => {
   it("menu-action só aceita o catálogo", () => {
     expect(isMenuActionPayload({ action: "catalogo" })).toBe(true);
     expect(isMenuActionPayload({ action: "outra" })).toBe(false);
+  });
+
+  it("connection: motivo em texto, ou null quando há ligação", () => {
+    expect(isConnectionPayload({ message: null })).toBe(true);
+    expect(isConnectionPayload({ message: "Desligado" })).toBe(true);
+    expect(isConnectionPayload({ message: "" })).toBe(false);
+    expect(isConnectionPayload({})).toBe(false);
+    expect(isConnectionPayload(null)).toBe(false);
   });
 
   it("hooks-reinstalled", () => {

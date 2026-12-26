@@ -15,7 +15,8 @@ Ferramenta usada nos eventos de ferramenta e de permissão. Padrão: Bash.
 
 .PARAMETER Detail
 Texto principal do evento: comando (Bash), arquivo (Edit/Write/Read), padrão (Grep/Glob), consulta (WebSearch),
-URL (WebFetch), descrição (Task), mensagem (Notification) ou erro (PostToolUseFailure/StopFailure).
+URL (WebFetch), descrição (Task), mensagem (Notification) ou erro (PostToolUseFailure/StopFailure; por exemplo rate_limit).
+O balão só mostra o nome de arquivos; o resto vira uma frase simples.
 
 .PARAMETER Session
 Identificador da sessão. Padrão: teste.
@@ -171,7 +172,7 @@ function Get-SequenciaDemo {
         @{ Event = 'SubagentStop' },
         @{ Event = 'PreCompact' },
         @{ Event = 'Interrupt' },
-        @{ Event = 'StopFailure'; Detail = 'Limite de uso atingido' },
+        @{ Event = 'StopFailure'; Detail = 'rate_limit' },
         @{ Event = 'Stop' },
         @{ Event = 'SessionEnd' }
     )

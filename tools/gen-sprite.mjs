@@ -26,6 +26,8 @@ const AMARELO = hex('#F7D154');
 const CINZA = hex('#9AA0A6');
 const CINZA_CLARO = hex('#D2D6DA');
 const MARROM = hex('#8B5A2B');
+// Sem ligação com o Claude Code, o corpo perde a cor (e por isso não segue a do menu).
+const CORPO_DESLIGADO = hex('#A7ABB0');
 const TELA_APAGADA = hex('#2B3036');
 
 // ---------- Canvas RGBA ----------
@@ -80,6 +82,13 @@ function contornar(c) {
   }
   for (const [x, y] of bordas) gravarPixel(c, x, y, CONTORNO);
 }
+
+function trocarCor(c, de, para) {
+  for (let i = 0; i < c.dados.length; i += 4) {
+    if (c.dados[i + 3] > 0 && de.every((canal, k) => c.dados[i + k] === canal)) c.dados.set(para, i);
+  }
+}
+
 // ---------- Corpo do personagem ----------
 // Bloco laranja chapado, sem contorno, como o mascote que aparece ao criar um projeto no Claude Code:
 // retângulo mais largo que alto (22×15 px), olhos pretos no alto, um bracinho de cada lado e quatro perninhas.
@@ -180,6 +189,15 @@ function desenharBichinho(c, pose) {
 // Quando o Claude precisa do dono (alerta), o corpo fica parado: quem chama é a lâmpada, acesa e sem piscar,
 // para não atrapalhar a leitura do pedido. Só erro e susto têm quadros curtos e movimento grande.
 const corpo = (duracao, pose = {}) => ({ duracao, desenhar: (c) => desenharBichinho(c, pose) });
+
+// O mesmo quadro com o corpo cinza.
+const desligado = ({ duracao, desenhar }) => ({
+  duracao,
+  desenhar: (c) => {
+    desenhar(c);
+    trocarCor(c, CORPO, CORPO_DESLIGADO);
+  },
+});
 
 const BRACOS_NO_AR = { bracoE: 'cimaFora', bracoD: 'cimaFora' };
 const BRACOS_DOBRADOS = { bracoE: 'meio', bracoD: 'meio' };
@@ -390,6 +408,16 @@ const ANIMACOES_CORPO = [
     tag: 'jump',
     quadros: [...pulo({}, 7, { bracoE: 'cima', bracoD: 'cima' }), corpo(150)],
   },
+  // Desconectado: parado e murcho, para se notar de relance sem chamar a atenção.
+  {
+    tag: 'offline',
+    quadros: [
+      corpo(3000, { achatar: 2, olhos: 'semicerrado' }),
+      corpo(150, { achatar: 2, olhos: 'piscando' }),
+      corpo(3800, { achatar: 2, olhos: 'semicerrado' }),
+      corpo(150, { achatar: 2, olhos: 'piscando' }),
+    ].map(desligado),
+  },
 ].map((animacao) => ({ ...animacao, largura: TAMANHO, altura: TAMANHO }));
 
 // ---------- Objetos compartilhados (skins/_comum) ----------
@@ -589,6 +617,18 @@ function desenharExclamacao(c, passo) {
   contornar(c);
 }
 
+// Tomada 15×19 fora da parede: o fio sai da cabeça e termina no plugue, com os dois pinos soltos no ar.
+const FIO = [[7, 18], [6, 17], [5, 16], [5, 15], [6, 14], [7, 13]];
+
+function desenharTomada(c) {
+  for (const x of [4, 10]) retangulo(c, x, 1, x, 4, CINZA_CLARO);
+  retangulo(c, 2, 5, 12, 9, BRANCO);
+  retangulo(c, 2, 10, 12, 10, CINZA);
+  retangulo(c, 5, 11, 9, 11, CINZA);
+  contornar(c);
+  for (const [x, y] of FIO) retangulo(c, x, y, x + 1, y, CONTORNO);
+}
+
 const OBJETOS = [
   objeto('lampada', 16, 18, [1000], (c) => desenharLampada(c, RAIOS_ACESA)),
   objeto('lampada_acendendo', 16, 18, [250, 180, 180, 500], (c, passo) => desenharLampada(c, RAIOS_ACENDENDO[passo])),
@@ -603,6 +643,7 @@ const OBJETOS = [
   objeto('antena', 16, 20, [450, 450, 450, 450], desenharAntena),
   objeto('papeis', 20, 16, [400, 400, 400, 700], desenharPapeis),
   objeto('exclamacao', 12, 16, [120, 120, 120, 120], desenharExclamacao),
+  objeto('tomada', 15, 19, [1000], desenharTomada),
 ];
 
 // ---------- Onde cada objeto aparece ----------
@@ -626,6 +667,7 @@ const OBJETOS_POR_ANIMACAO = {
   tropeco: [{ tag: 'fumaca', ponto: 'cabeca', deslocamento: [0, 20] }],
   erro: [{ tag: 'nuvem', ponto: 'cabeca', deslocamento: [0, -3] }],
   susto: [{ tag: 'exclamacao', ponto: 'cabeca', deslocamento: [0, -6] }],
+  desconectado: [{ tag: 'tomada', ponto: 'cabeca', deslocamento: [0, 2] }],
 };
 
 // Garante que nenhum pixel de objeto sai do quadro do corpo (o frontend não desenha fora dele).
@@ -821,6 +863,7 @@ const SKIN = {
     tchau: 'bye',
     pendurado: 'dangle',
     pulo: 'jump',
+    desconectado: 'offline',
   },
 };
 

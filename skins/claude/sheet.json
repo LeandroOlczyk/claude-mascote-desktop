@@ -2771,6 +2771,94 @@
         "h": 48
       },
       "duration": 150
+    },
+    {
+      "filename": "offline_0",
+      "frame": {
+        "x": 0,
+        "y": 1152,
+        "w": 48,
+        "h": 48
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 48,
+        "h": 48
+      },
+      "sourceSize": {
+        "w": 48,
+        "h": 48
+      },
+      "duration": 3000
+    },
+    {
+      "filename": "offline_1",
+      "frame": {
+        "x": 48,
+        "y": 1152,
+        "w": 48,
+        "h": 48
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 48,
+        "h": 48
+      },
+      "sourceSize": {
+        "w": 48,
+        "h": 48
+      },
+      "duration": 150
+    },
+    {
+      "filename": "offline_2",
+      "frame": {
+        "x": 96,
+        "y": 1152,
+        "w": 48,
+        "h": 48
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 48,
+        "h": 48
+      },
+      "sourceSize": {
+        "w": 48,
+        "h": 48
+      },
+      "duration": 3800
+    },
+    {
+      "filename": "offline_3",
+      "frame": {
+        "x": 144,
+        "y": 1152,
+        "w": 48,
+        "h": 48
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 48,
+        "h": 48
+      },
+      "sourceSize": {
+        "w": 48,
+        "h": 48
+      },
+      "duration": 150
     }
   ],
   "meta": {
@@ -2780,7 +2868,7 @@
     "format": "RGBA8888",
     "size": {
       "w": 336,
-      "h": 1152
+      "h": 1200
     },
     "scale": "1",
     "frameTags": [
@@ -2926,6 +3014,12 @@
         "name": "jump",
         "from": 120,
         "to": 125,
+        "direction": "forward"
+      },
+      {
+        "name": "offline",
+        "from": 126,
+        "to": 129,
         "direction": "forward"
       }
     ]

@@ -13,6 +13,7 @@ mod autostart;
 mod backups;
 mod color;
 mod config;
+mod connection;
 mod focus;
 mod fs_atomic;
 pub mod hooks_installer;
@@ -33,7 +34,7 @@ use std::time::Instant;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use config::Settings;
-use server::ServerStatus;
+use connection::{Connection, ConnectionStatus};
 use skins::{Roots, SkinPayload};
 use state::{SettingsStore, WindowState};
 use tray::TrayMenu;
@@ -50,11 +51,11 @@ pub(crate) const MAX_CONTENT: f64 = 640.0;
 
 type SetupResult = Result<(), Box<dyn std::error::Error>>;
 
-/// Estado do servidor, para o frontend consultar na inicialização (um evento emitido antes de ele
-/// começar a escutar se perderia).
+/// Se há ligação com o Claude Code, para o frontend consultar na inicialização (um evento emitido
+/// antes de ele começar a escutar se perderia).
 #[tauri::command]
-fn server_status(status: State<'_, ServerStatus>) -> ServerStatus {
-    status.inner().clone()
+fn connection_status(connection: State<'_, Connection>) -> ConnectionStatus {
+    connection.status()
 }
 
 #[tauri::command]
@@ -199,7 +200,7 @@ fn attach_parent_console() {
 fn run_app(instance: Option<single_instance::Instance>) {
     let result = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            server_status,
+            connection_status,
             get_settings,
             load_skin,
             set_click_through,
@@ -261,12 +262,16 @@ fn setup(app: &AppHandle) -> SetupResult {
     app.manage(focus::Throttle::default());
 
     let port = config::configured_port(config::process_env);
-    app.manage(server::start(app.clone(), port));
+    app.manage(Connection::new(
+        server::start(app.clone(), port),
+        hooks_installer::user_settings_path(),
+    ));
 
     tray::setup(app, &characters)?;
     window.show()?;
     pointer::start_sampling(app.clone(), hwnd);
     watcher::start(app.clone());
+    connection::start(app.clone());
     // Em desenvolvimento não pergunta: o exe de debug não deve abrir com o Windows.
     if !cfg!(debug_assertions) {
         if let Some(path) = config::config_path(config::process_env) {

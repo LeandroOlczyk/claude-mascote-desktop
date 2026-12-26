@@ -3,7 +3,7 @@
 // então roda nos testes sem DOM nem Tauri.
 
 import type { BubbleOptions } from "./bubble";
-import { CATALOG_STEP_MS, CatalogTour, catalogLabel } from "./catalog";
+import { ANIM_LABELS, CATALOG_STEP_MS, CatalogTour } from "./catalog";
 import type { GazeAnim } from "./interaction";
 import {
   type BubblePlan,
@@ -24,7 +24,6 @@ export interface PetView {
   play(anim: AnimName): void;
   setLoop(anim: AnimName): void;
   playIntro(intro: AnimName, then: AnimName): void;
-  tagFor(anim: AnimName): string | null;
 }
 
 export interface BubbleView {
@@ -87,7 +86,7 @@ export class PetController {
 
   /**
    * Clique simples: encerra a demonstração do catálogo; com a lâmpada, apaga-a e traz a janela;
-   * dormindo explica que só o duplo clique acorda; senão, pulo e a última mensagem.
+   * dormindo explica que só o duplo clique acorda; desconectado repete o que fazer; senão, pulo e a última mensagem.
    */
   click(): void {
     if (this.tour.running) {
@@ -103,6 +102,10 @@ export class PetController {
     }
     if (isAsleep(state)) {
       this.showBubble(bubbleForClick(SLEEPING_HINT, this.prefs));
+      return;
+    }
+    if (state === "desconectado") {
+      this.showBubble({ ...bubbleFor(this.machine.current(), this.prefs), announce: false });
       return;
     }
     const output = this.machine.poke();
@@ -137,6 +140,12 @@ export class PetController {
     if (!canSpeak(prefs)) this.bubble.show(null, QUIET);
     // A lâmpada volta ao balão sem ser lida de novo pelo leitor de tela.
     else if (this.shown.state === "lampada") this.showBubble({ ...bubbleFor(this.shown, prefs), announce: false });
+  }
+
+  /** Há ligação com o Claude Code? `reason` diz por que não (null: há). No meio do catálogo, vale ao fim dele. */
+  setConnection(reason: string | null): void {
+    const output = this.machine.setConnection(reason);
+    if (!this.tour.running) this.applyMachine(output);
   }
 
   setSleepMinutes(minutes: number): void {
@@ -218,7 +227,7 @@ export class PetController {
 
   private showCatalogStep(anim: AnimName): void {
     this.safely(() => this.view.play(anim), anim);
-    this.bubble.show(catalogLabel(anim, this.tagOf(anim)), QUIET);
+    this.bubble.show(ANIM_LABELS[anim], QUIET);
     this.tourTimer = this.scheduler.setTimeout(() => this.advanceCatalog(), CATALOG_STEP_MS);
   }
 
@@ -238,15 +247,6 @@ export class PetController {
       this.tourTimer = null;
     }
     return true;
-  }
-
-  private tagOf(anim: AnimName): string | null {
-    try {
-      return this.view.tagFor(anim);
-    } catch (error) {
-      console.error(`[ClaudePet] A skin não resolve a animação "${anim}"`, error);
-      return null;
-    }
   }
 
   private safely(action: () => void, anim: AnimName): void {

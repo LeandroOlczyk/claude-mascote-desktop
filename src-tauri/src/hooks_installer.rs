@@ -274,7 +274,15 @@ pub fn reinstall(port: u16) -> Result<String, String> {
         REINSTALL_FAILED.to_owned()
     })?;
     let shell = detect_shell(env, |candidate| candidate.is_file());
-    reinstall_at(&path, port, shell)
+    let done = reinstall_at(&path, port, shell)?;
+    // Um `--install-hooks --port N` com o app aberto deixa outra porta no config.json; sem isto, a
+    // próxima abertura escutaria nela, longe dos hooks.
+    if let Some(config) = config::config_path(env) {
+        if let Err(error) = config::save_port(&config, port) {
+            log_error!("hooks", "não gravei a porta {port}: {error}");
+        }
+    }
+    Ok(done)
 }
 
 fn reinstall_at(path: &Path, port: u16, shell: Shell) -> Result<String, String> {
@@ -294,6 +302,45 @@ fn reinstall_at(path: &Path, port: u16, shell: Shell) -> Result<String, String> 
         shell.label()
     );
     Ok(REINSTALL_DONE.to_owned())
+}
+
+/// O settings.json do Claude Code deste usuário; `None` sem CLAUDE_CONFIG_DIR, USERPROFILE e HOME.
+pub fn user_settings_path() -> Option<PathBuf> {
+    default_settings_path(config::process_env)
+}
+
+/// Os hooks do mascote estão no arquivo, apontando para `port`? Só lê. Arquivo ausente: não estão;
+/// ilegível, inválido ou com formato inesperado: `Err`, sem o conteúdo do arquivo.
+pub fn installed_for(path: &Path, port: u16) -> Result<bool, String> {
+    let Some(bytes) = read_if_exists(path).map_err(|error| error.to_string())? else {
+        return Ok(false);
+    };
+    let settings = parse_settings(&bytes).map_err(|error| {
+        format!(
+            "{} não é um JSON válido (linha {}, coluna {})",
+            path.display(),
+            error.line(),
+            error.column()
+        )
+    })?;
+    validate_shape(&settings)
+        .map_err(|problem| format!("{} tem um formato inesperado: {problem}", path.display()))?;
+    Ok(has_pet_entry_for(&settings, port))
+}
+
+fn has_pet_entry_for(settings: &Value, port: u16) -> bool {
+    let endpoint = event_url(port);
+    let events = settings.get("hooks").and_then(Value::as_object);
+    events
+        .into_iter()
+        .flat_map(Map::values)
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|group| group.get("hooks").and_then(Value::as_array))
+        .flatten()
+        .filter(|entry| is_pet_entry(entry))
+        .filter_map(|entry| entry.get("command").and_then(Value::as_str))
+        .any(|command| command.contains(&endpoint))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -656,14 +703,20 @@ fn pet_entry(port: u16, shell: Shell) -> Value {
     Value::Object(entry)
 }
 
+/// Endereço em que o servidor local recebe os eventos.
+fn event_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/event")
+}
+
 /// Comando que repassa o JSON do evento (stdin) ao app. `port` já é um `u16` validado.
 fn hook_command(port: u16, shell: Shell) -> String {
+    let url = event_url(port);
     match shell {
         // `|| true`: com o app fechado o curl sai com código 7, e o hook nunca pode falhar.
         // `--noproxy '*'`: o JSON nunca deve ir para um proxy definido em HTTP_PROXY.
         Shell::Bash => format!(
             "curl -s -m 1 --noproxy '*' -X POST -H \"Content-Type: application/json\" \
-             -H \"{MARKER}: 1\" --data-binary @- http://127.0.0.1:{port}/event || true"
+             -H \"{MARKER}: 1\" --data-binary @- {url} || true"
         ),
         // Funciona no Windows PowerShell 5.1 e no pwsh (no 5.1, `curl` é apelido de
         // Invoke-WebRequest). Os `catch {}` vazios são de propósito: com o app fechado a conexão
@@ -677,7 +730,7 @@ fn hook_command(port: u16, shell: Shell) -> String {
              try {{ \
              try {{ [Console]::InputEncoding = [System.Text.Encoding]::UTF8 }} catch {{}}; \
              $body = [System.Text.Encoding]::UTF8.GetBytes([Console]::In.ReadToEnd()); \
-             $request = @{{ Uri = 'http://127.0.0.1:{port}/event'; Method = 'Post'; \
+             $request = @{{ Uri = '{url}'; Method = 'Post'; \
              ContentType = 'application/json; charset=utf-8'; Headers = @{{ '{MARKER}' = '1' }}; \
              Body = $body; TimeoutSec = 1; ErrorAction = 'Stop' }}; \
              if ($PSVersionTable.PSVersion.Major -ge 6) {{ $request.NoProxy = $true }} \
@@ -966,6 +1019,44 @@ mod tests {
         }
         assert_eq!(settings["hooks"]["PreToolUse"][0]["matcher"], "*");
         assert_eq!(file_names(&folder), ["settings.json"]);
+    }
+
+    #[test]
+    fn installed_for_reconhece_o_que_o_install_grava() {
+        let dir = TempDir::new().unwrap();
+        for shell in [Shell::Bash, Shell::PowerShell] {
+            let path = settings_file(&dir, &pretty(&user_settings()));
+            assert_eq!(installed_for(&path, DEFAULT_PORT), Ok(false));
+
+            install_in_file(&path, DEFAULT_PORT, shell).unwrap();
+            assert_eq!(installed_for(&path, DEFAULT_PORT), Ok(true));
+            assert_eq!(installed_for(&path, DEFAULT_PORT + 1), Ok(false));
+            // 4782 é o começo de 47823: a porta é comparada inteira.
+            assert_eq!(installed_for(&path, DEFAULT_PORT / 10), Ok(false));
+
+            uninstall_from_file(&path).unwrap();
+            assert_eq!(installed_for(&path, DEFAULT_PORT), Ok(false));
+        }
+    }
+
+    #[test]
+    fn installed_for_so_le_e_nao_mostra_o_conteudo_no_erro() {
+        let dir = TempDir::new().unwrap();
+        assert_eq!(
+            installed_for(&dir.path().join("nao-existe.json"), DEFAULT_PORT),
+            Ok(false)
+        );
+        for content in [
+            r#"{ "chave": "segredo", "#,
+            r#"["segredo"]"#,
+            r#"{"hooks":"segredo"}"#,
+            r#"{"hooks":{"Stop":"segredo"}}"#,
+        ] {
+            let path = settings_file(&dir, content.as_bytes());
+            let error = installed_for(&path, DEFAULT_PORT).unwrap_err();
+            assert!(!error.contains("segredo"), "{error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        }
     }
 
     #[test]

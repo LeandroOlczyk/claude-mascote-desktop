@@ -38,6 +38,7 @@
     "espreguicar": "stretch",
     "tchau": "bye",
     "pendurado": "dangle",
-    "pulo": "jump"
+    "pulo": "jump",
+    "desconectado": "offline"
   }
 }

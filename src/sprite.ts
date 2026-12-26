@@ -247,11 +247,6 @@ export class Sprite {
     this.redraw();
   }
 
-  /** Tag do Aseprite que a animação usa nesta skin (já com o fallback); null sem skin. */
-  tagFor(anim: AnimName): string | null {
-    return this.stage === null ? null : framesFor(this.stage.skin, anim).tag;
-  }
-
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
     if (this.stage === null) return;

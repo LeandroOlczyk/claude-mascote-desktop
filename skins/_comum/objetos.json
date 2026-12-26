@@ -153,5 +153,15 @@
         -6
       ]
     }
+  ],
+  "desconectado": [
+    {
+      "tag": "tomada",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        2
+      ]
+    }
   ]
 }

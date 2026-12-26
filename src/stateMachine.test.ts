@@ -50,34 +50,36 @@ beforeEach(() => {
 describe("tabela de eventos", () => {
   type Row = [string, Partial<ClaudeEvent>, PetState, AnimName, AnimName | null, string | null];
   const rows: Row[] = [
-    ["SessionStart", { detail: "meu-app" }, "ocioso", "ocioso", "acenar", "Olá! Nova sessão em meu-app"],
+    ["SessionStart", { detail: "meu-app" }, "ocioso", "ocioso", "acenar", "Olá! Vamos trabalhar em meu-app"],
     ["SessionStart", {}, "ocioso", "ocioso", "acenar", "Olá!"],
     ["UserPromptSubmit", {}, "pensando", "pensando", null, "Lendo seu pedido..."],
-    ["PreToolUse", { toolName: "Bash", detail: "npm test" }, "trabalhando", "martelando", null, "Rodando npm test"],
+    ["PreToolUse", { toolName: "Bash", detail: "npm test" }, "trabalhando", "martelando", null, "Rodando um comando"],
+    ["PreToolUse", { toolName: "PowerShell", detail: "ls" }, "trabalhando", "martelando", null, "Rodando um comando"],
     ["PreToolUse", { toolName: "Edit", detail: "a.ts" }, "trabalhando", "escrevendo", null, "Editando a.ts"],
     ["PreToolUse", { toolName: "Write", detail: "a.ts" }, "trabalhando", "escrevendo", null, "Editando a.ts"],
     ["PreToolUse", { toolName: "MultiEdit", detail: "a.ts" }, "trabalhando", "escrevendo", null, "Editando a.ts"],
     ["PreToolUse", { toolName: "NotebookEdit", detail: "n" }, "trabalhando", "escrevendo", null, "Editando n"],
-    ["PreToolUse", { toolName: "Read", detail: "b.ts" }, "trabalhando", "investigando", null, "Procurando b.ts"],
-    ["PreToolUse", { toolName: "Grep", detail: "foo" }, "trabalhando", "investigando", null, "Procurando foo"],
-    ["PreToolUse", { toolName: "Glob", detail: "*.ts" }, "trabalhando", "investigando", null, "Procurando *.ts"],
-    ["PreToolUse", { toolName: "LS", detail: "src" }, "trabalhando", "investigando", null, "Procurando src"],
-    ["PreToolUse", { toolName: "WebSearch", detail: "tauri" }, "trabalhando", "internet", null, "Pesquisando tauri"],
-    ["PreToolUse", { toolName: "WebFetch", detail: "http://x" }, "trabalhando", "internet", null, "Pesquisando http://x"],
+    ["PreToolUse", { toolName: "Read", detail: "b.ts" }, "trabalhando", "investigando", null, "Lendo b.ts"],
+    ["PreToolUse", { toolName: "Grep", detail: "foo" }, "trabalhando", "investigando", null, "Procurando nos arquivos"],
+    ["PreToolUse", { toolName: "Glob", detail: "*.ts" }, "trabalhando", "investigando", null, "Procurando nos arquivos"],
+    ["PreToolUse", { toolName: "LS", detail: "src" }, "trabalhando", "investigando", null, "Procurando nos arquivos"],
+    ["PreToolUse", { toolName: "WebSearch", detail: "tauri" }, "trabalhando", "internet", null, "Pesquisando na internet"],
+    ["PreToolUse", { toolName: "WebFetch", detail: "http://x" }, "trabalhando", "internet", null, "Pesquisando na internet"],
     ["PreToolUse", { toolName: "Task", detail: "x" }, "trabalhando", "ajudantes", null, "Chamando ajudantes"],
     ["PreToolUse", { toolName: "Agent" }, "trabalhando", "ajudantes", null, "Chamando ajudantes"],
-    ["PreToolUse", { toolName: "Foo" }, "trabalhando", "trabalhando", null, "Usando Foo"],
-    ["PreToolUse", { toolName: "constructor" }, "trabalhando", "trabalhando", null, "Usando constructor"],
+    ["PreToolUse", { toolName: "Foo" }, "trabalhando", "trabalhando", null, "Trabalhando..."],
+    ["PreToolUse", { toolName: "constructor" }, "trabalhando", "trabalhando", null, "Trabalhando..."],
     ["SubagentStart", {}, "trabalhando", "ajudantes", null, "Chamando ajudantes"],
-    ["PermissionRequest", { toolName: "Bash", detail: "rm -rf x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para rodar rm -rf x"],
-    ["PermissionRequest", { toolName: "Bash" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para usar Bash"],
+    ["PermissionRequest", { toolName: "Bash", detail: "rm -rf x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para rodar um comando"],
     ["PermissionRequest", { toolName: "Edit", detail: "a.ts" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar a.ts"],
     ["PermissionRequest", { toolName: "Write", detail: "a.ts" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar a.ts"],
     ["PermissionRequest", { toolName: "MultiEdit", detail: "a.ts" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar a.ts"],
     ["PermissionRequest", { toolName: "NotebookEdit", detail: "n" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar n"],
-    ["PermissionRequest", { toolName: "WebFetch", detail: "http://x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para acessar http://x"],
-    ["PermissionRequest", { toolName: "WebSearch", detail: "tauri" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para acessar tauri"],
-    ["PermissionRequest", { toolName: "Foo", detail: "x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para usar Foo"],
+    ["PermissionRequest", { toolName: "WebFetch", detail: "http://x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para acessar a internet"],
+    ["PermissionRequest", { toolName: "WebSearch", detail: "tauri" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para acessar a internet"],
+    ["PermissionRequest", { toolName: "Foo", detail: "x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para continuar"],
+    ["PermissionRequest", { toolName: "AskUserQuestion" }, "lampada", "alerta", "acender", "Tenho uma pergunta para você"],
+    ["PermissionRequest", { toolName: "ExitPlanMode" }, "lampada", "alerta", "acender", "Tenho um plano para você aprovar"],
     ["PermissionRequest", {}, "lampada", "alerta", "acender", "Preciso da sua aprovação para continuar"],
     ["Notification", { notificationType: null, detail: "Look here" }, "lampada", "alerta", "acender", "Estou esperando você"],
     ["Notification", { notificationType: "permission_prompt", detail: "Claude needs permission" }, "lampada", "alerta", "acender", "Preciso da sua aprovação"],
@@ -86,7 +88,7 @@ describe("tabela de eventos", () => {
     ["Notification", { notificationType: "elicitation_dialog" }, "lampada", "alerta", "acender", "Tenho uma pergunta para você"],
     ["PreCompact", {}, "trabalhando", "organizando", null, "Organizando a memória..."],
     ["Stop", {}, "comemorando", "sorrir", null, "Pronto!"],
-    ["StopFailure", { detail: "limite" }, "erro", "erro", null, "Deu erro: limite"],
+    ["StopFailure", { detail: "rate_limit" }, "erro", "erro", null, "Cheguei ao limite de uso do Claude"],
     ["Interrupt", {}, "ocioso", "ocioso", "susto", "Opa!"],
   ];
 
@@ -103,7 +105,7 @@ describe("tabela de eventos", () => {
       state: "trabalhando",
       anim: "martelando",
       intro: "tropeco",
-      message: "Ops: exit 1",
+      message: "Ops! Isso não deu certo",
     });
   });
 
@@ -193,7 +195,7 @@ describe("tabela de eventos", () => {
   it("SubagentStop mantém a mensagem", () => {
     send("PreToolUse", { toolName: "Bash", detail: "ls" });
     const out = send("SubagentStop");
-    expect(out).toMatchObject({ state: "trabalhando", anim: "trabalhando", message: "Rodando ls" });
+    expect(out).toMatchObject({ state: "trabalhando", anim: "trabalhando", message: "Rodando um comando" });
   });
 
   it.each(["PostToolUse", "PermissionDenied"])("%s sai da lâmpada para trabalhando", (event) => {
@@ -204,13 +206,13 @@ describe("tabela de eventos", () => {
   it.each(["PostToolUse", "PermissionDenied"])("%s sem lâmpada não muda nada (null)", (event) => {
     send("PreToolUse", { toolName: "Bash", detail: "ls" });
     expect(machine.handle(ev(event))).toBeNull();
-    expect(machine.current()).toMatchObject({ anim: "martelando", message: "Rodando ls" });
+    expect(machine.current()).toMatchObject({ anim: "martelando", message: "Rodando um comando" });
   });
 
   it("evento repetido com a mesma exibição devolve null, e com intro não", () => {
     send("PreToolUse", { toolName: "Bash", detail: "ls" });
     expect(machine.handle(ev("PreToolUse", { toolName: "Bash", detail: "ls" }))).toBeNull();
-    expect(machine.handle(ev("PreToolUse", { toolName: "Bash", detail: "pwd" }))).not.toBeNull();
+    expect(machine.handle(ev("PreToolUse", { toolName: "Edit", detail: "a.ts" }))).not.toBeNull();
     send("Interrupt");
     expect(machine.handle(ev("Interrupt"))).toMatchObject({ intro: "susto" });
   });
@@ -235,7 +237,7 @@ describe("tabela de eventos", () => {
     send("PreToolUse", { sessionId: "a", toolName: "Bash", detail: "ls" });
     send("PreToolUse", { sessionId: "b", toolName: "Read", detail: "x" });
     const out = send("SessionEnd", { sessionId: "b" });
-    expect(out).toEqual({ state: "trabalhando", anim: "martelando", intro: null, message: "Rodando ls" });
+    expect(out).toEqual({ state: "trabalhando", anim: "martelando", intro: null, message: "Rodando um comando" });
   });
 
   it("ignora evento desconhecido e notificação de outro tipo", () => {
@@ -269,13 +271,13 @@ describe("prioridade entre sessões", () => {
   });
 
   it("empate fica com a sessão mais recente", () => {
-    send("PreToolUse", { sessionId: "a", toolName: "Bash", detail: "a" });
+    send("PreToolUse", { sessionId: "a", toolName: "Edit", detail: "a" });
     advance(10);
-    send("PreToolUse", { sessionId: "b", toolName: "Bash", detail: "b" });
-    expect(machine.current().message).toBe("Rodando b");
+    send("PreToolUse", { sessionId: "b", toolName: "Edit", detail: "b" });
+    expect(machine.current().message).toBe("Editando b");
     advance(10);
-    send("PreToolUse", { sessionId: "a", toolName: "Bash", detail: "a2" });
-    expect(machine.current().message).toBe("Rodando a2");
+    send("PreToolUse", { sessionId: "a", toolName: "Edit", detail: "a2" });
+    expect(machine.current().message).toBe("Editando a2");
   });
 
   it("quando a lâmpada some, aparece a outra sessão", () => {
@@ -284,7 +286,7 @@ describe("prioridade entre sessões", () => {
     send("PostToolUse", { sessionId: "a" });
     expect(machine.current().state).toBe("trabalhando");
     send("SessionEnd", { sessionId: "a" });
-    expect(machine.current()).toMatchObject({ anim: "investigando", message: "Procurando x" });
+    expect(machine.current()).toMatchObject({ anim: "investigando", message: "Lendo x" });
   });
 });
 
@@ -734,9 +736,28 @@ describe("clique na lâmpada (acknowledge)", () => {
     expect(machine.acknowledge()).toBeNull();
   });
 
-  it("outro pedido com a lâmpada já acesa não repete a intro", () => {
+  it("outro pedido com a lâmpada já acesa troca a frase, sem repetir a intro", () => {
     ask();
-    expect(send("Notification", { notificationType: "permission_prompt" }).intro).toBeNull();
+    expect(send("Notification", { notificationType: "elicitation_dialog" })).toMatchObject({
+      intro: null,
+      message: "Tenho uma pergunta para você",
+    });
+  });
+
+  it.each(["permission_prompt", "idle_prompt", null])("o lembrete %s não troca a frase do pedido aceso", (notificationType) => {
+    const { message } = send("PermissionRequest", { toolName: "AskUserQuestion" });
+    advance(6_000);
+    expect(machine.handle(ev("Notification", { notificationType }))).toBeNull();
+    expect(machine.current()).toMatchObject({ state: "lampada", message });
+  });
+
+  it("o lembrete mantém acesa uma lâmpada antiga", () => {
+    ask();
+    advance(20 * MINUTE);
+    machine.handle(ev("Notification", { notificationType: "permission_prompt" }));
+    advance(20 * MINUTE);
+    machine.tick();
+    expect(machine.current().state).toBe("lampada");
   });
 });
 
@@ -765,5 +786,74 @@ describe("projeto da sessão em lâmpada", () => {
     advance(10);
     machine.handle(ev("PermissionRequest", { sessionId: "b", project: "app-b" }));
     expect(machine.waitingProject()).toBe("app-b");
+  });
+});
+
+describe("ligação com o Claude Code (setConnection)", () => {
+  const REASON = "Estou desligado";
+  const OFFLINE = { state: "desconectado", anim: "desconectado", intro: null, message: REASON };
+  const BACK = { state: "ocioso", anim: "ocioso", intro: "acenar", message: null };
+
+  it("sem ligação fica desconectado, com o motivo; repetir não muda nada", () => {
+    expect(machine.setConnection(REASON)).toEqual(OFFLINE);
+    expect(machine.setConnection(REASON)).toBeNull();
+    expect(machine.tick()).toBeNull();
+  });
+
+  it("com ligação desde o começo nada muda", () => {
+    expect(machine.setConnection(null)).toBeNull();
+    expect(machine.current().state).toBe("ocioso");
+  });
+
+  it("não dorme, não pula, não acorda e não tem lâmpada a apagar", () => {
+    machine.setConnection(REASON);
+    advance(10 * SLEEP);
+    expect(machine.tick()).toBeNull();
+    expect(machine.poke()).toBeNull();
+    expect(machine.wake()).toBeNull();
+    expect(machine.acknowledge()).toBeNull();
+    expect(machine.current()).toEqual(OFFLINE);
+  });
+
+  it("a volta acena, sem dormir na hora, e o clique não repete o motivo", () => {
+    machine.setConnection(REASON);
+    machine.handle(ev("SessionEnd"));
+    advance(10 * SLEEP);
+    expect(machine.setConnection(null)).toEqual(BACK);
+    expect(machine.tick()).toBeNull();
+    expect(machine.poke()?.message).toBeNull();
+  });
+
+  it("perder a ligação esquece o que as sessões faziam e diziam", () => {
+    send("Stop");
+    send("PermissionRequest", { toolName: "Bash" });
+    expect(machine.setConnection(REASON)).toEqual(OFFLINE);
+    expect(machine.waitingProject()).toBeNull();
+    expect(machine.setConnection(null)).toEqual(BACK);
+    expect(machine.poke()?.message).toBeNull();
+  });
+
+  it("um evento prova que há ligação, até a sessão dele acabar", () => {
+    machine.setConnection(REASON);
+    expect(send("UserPromptSubmit")).toMatchObject({ state: "pensando", intro: null });
+    expect(machine.setConnection(REASON)).toBeNull();
+    send("Stop");
+    advance(3_000);
+    expect(machine.tick()).toMatchObject({ state: "ocioso" });
+    expect(send("SessionEnd")).toEqual(OFFLINE);
+  });
+
+  it("um evento prova que há ligação, até a sessão dele ficar muda por meia hora", () => {
+    machine.setConnection(REASON);
+    send("UserPromptSubmit");
+    advance(30 * MINUTE + 1);
+    expect(machine.tick()).toEqual(OFFLINE);
+  });
+
+  it("a volta não interrompe uma sessão que já mandava eventos", () => {
+    machine.setConnection(REASON);
+    send("UserPromptSubmit");
+    expect(machine.setConnection(null)).toBeNull();
+    expect(machine.current().state).toBe("pensando");
   });
 });

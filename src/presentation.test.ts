@@ -7,6 +7,7 @@ import {
   DEFAULT_PREFS,
   displayAnim,
   introFor,
+  OFFLINE_BUBBLE_MS,
   WORK_BUBBLE_GAP_MS,
   WORK_BUBBLE_MS,
 } from "./presentation";
@@ -68,6 +69,22 @@ describe("bubbleFor", () => {
     expect(bubbleFor(out(), prefs)).toEqual(SILENT);
     expect(bubbleFor(out({ state: "lampada", anim: "alerta", message: "Preciso de você" }), prefs)).toEqual(SILENT);
     expect(bubbleFor(out({ state: "erro", anim: "erro" }), prefs)).toEqual(SILENT);
+  });
+});
+
+describe("bubbleFor desconectado", () => {
+  it.each([
+    ["ligado", ON, true],
+    ["balão desligado", NO_BUBBLE, true],
+    ["não perturbe", DND, false],
+  ])("é um aviso do app: aparece sempre e some sozinho (%s)", (_nome, prefs, announce) => {
+    expect(bubbleFor(out({ state: "desconectado", anim: "desconectado", message: "Desligado" }), prefs)).toEqual({
+      message: "Desligado",
+      sticky: false,
+      announce,
+      ttlMs: OFFLINE_BUBBLE_MS,
+      throttled: false,
+    });
   });
 });
 
@@ -138,7 +155,13 @@ describe("displayAnim", () => {
     expect(displayAnim(idle, null, false)).toBe("ocioso");
   });
 
-  it("arrastar vence tudo", () => {
+  it("desconectado não reage ao cursor nem ao arrasto", () => {
+    const offline = out({ state: "desconectado", anim: "desconectado" });
+    expect(displayAnim(offline, "olhar_direita", false)).toBe("desconectado");
+    expect(displayAnim(offline, null, true)).toBe("desconectado");
+  });
+
+  it("arrastar vence o resto", () => {
     expect(displayAnim(idle, "olhar_esquerda", true)).toBe("pendurado");
     expect(displayAnim(out({ state: "lampada", anim: "alerta" }), null, true)).toBe("pendurado");
   });

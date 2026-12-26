@@ -1,5 +1,15 @@
 // Máquina de estados do mascote: pura, sem DOM nem Tauri. O relógio é injetado.
 
+import {
+  failureMessage,
+  HELPERS_MESSAGE,
+  helloMessage,
+  notificationMessage,
+  permissionMessage,
+  STUMBLE_MESSAGE,
+  toolMessage,
+} from "./messages";
+
 export interface ClaudeEvent {
   sessionId: string;
   event: string;
@@ -20,7 +30,9 @@ export type PetState =
   | "pensando"
   | "comemorando"
   | "ocioso"
-  | "dormindo";
+  | "dormindo"
+  /** Não há como receber eventos do Claude Code. */
+  | "desconectado";
 
 /** O catálogo de animações lógicas, na ordem em que "Ver todas as animações" as toca. */
 export const ANIM_CATALOG = [
@@ -48,6 +60,7 @@ export const ANIM_CATALOG = [
   "tchau",
   "pendurado",
   "pulo",
+  "desconectado",
 ] as const;
 
 export type AnimName = (typeof ANIM_CATALOG)[number];
@@ -94,61 +107,37 @@ const DEFAULT_SESSION = "default";
 const SESSION_TTL_MS = 30 * MINUTE_MS;
 const MAX_SESSIONS = 32;
 
-const PRIORITY: Record<PetState, number> = {
+type SessionState = Exclude<PetState, "dormindo" | "desconectado">;
+
+const PRIORITY: Record<SessionState, number> = {
   lampada: 6,
   erro: 5,
   trabalhando: 4,
   pensando: 3,
   comemorando: 2,
   ocioso: 1,
-  dormindo: 0,
 };
 
-/** Frases fixas por tipo: o texto em inglês do Claude Code não vai para o balão. */
-const NOTIFICATION_MESSAGES: ReadonlyMap<string, string> = new Map([
-  ["permission_prompt", "Preciso da sua aprovação"],
-  ["idle_prompt", "Estou esperando sua resposta"],
-  ["agent_needs_input", "Preciso de uma informação sua"],
-  ["elicitation_dialog", "Tenho uma pergunta para você"],
-]);
-const NOTIFICATION_DEFAULT = "Estou esperando você";
 /** Lembretes que repetem, segundos depois, um pedido já feito (os outros tipos são sempre pedidos novos). */
 const REMINDERS: ReadonlySet<string | null> = new Set([null, "permission_prompt", "idle_prompt"]);
 
-const PERMISSION_VERBS: ReadonlyMap<string, string> = new Map([
-  ["Bash", "rodar"],
-  ["Edit", "editar"],
-  ["Write", "editar"],
-  ["MultiEdit", "editar"],
-  ["NotebookEdit", "editar"],
-  ["WebFetch", "acessar"],
-  ["WebSearch", "acessar"],
-]);
-
-interface ToolRule {
-  anim: AnimName;
-  /** Verbo da mensagem; null quando a mensagem é fixa ("Chamando ajudantes"). */
-  verb: string | null;
-}
-
 // Map (e não objeto) porque o nome da ferramenta vem de fora: "constructor" não pode casar.
-const TOOL_RULES: ReadonlyMap<string, ToolRule> = new Map([
-  ["Bash", { anim: "martelando", verb: "Rodando" }],
-  ["Edit", { anim: "escrevendo", verb: "Editando" }],
-  ["Write", { anim: "escrevendo", verb: "Editando" }],
-  ["MultiEdit", { anim: "escrevendo", verb: "Editando" }],
-  ["NotebookEdit", { anim: "escrevendo", verb: "Editando" }],
-  ["Read", { anim: "investigando", verb: "Procurando" }],
-  ["Grep", { anim: "investigando", verb: "Procurando" }],
-  ["Glob", { anim: "investigando", verb: "Procurando" }],
-  ["LS", { anim: "investigando", verb: "Procurando" }],
-  ["WebSearch", { anim: "internet", verb: "Pesquisando" }],
-  ["WebFetch", { anim: "internet", verb: "Pesquisando" }],
-  ["Task", { anim: "ajudantes", verb: null }],
-  ["Agent", { anim: "ajudantes", verb: null }],
+const TOOL_ANIMS: ReadonlyMap<string, AnimName> = new Map([
+  ["Bash", "martelando"],
+  ["PowerShell", "martelando"],
+  ["Edit", "escrevendo"],
+  ["Write", "escrevendo"],
+  ["MultiEdit", "escrevendo"],
+  ["NotebookEdit", "escrevendo"],
+  ["Read", "investigando"],
+  ["Grep", "investigando"],
+  ["Glob", "investigando"],
+  ["LS", "investigando"],
+  ["WebSearch", "internet"],
+  ["WebFetch", "internet"],
+  ["Task", "ajudantes"],
+  ["Agent", "ajudantes"],
 ]);
-
-type SessionState = Exclude<PetState, "dormindo">;
 
 interface Session {
   state: SessionState;
@@ -172,9 +161,10 @@ interface Session {
 }
 
 type View = Pick<Output, "state" | "anim" | "message">;
+type SessionView = View & { state: SessionState };
 
 interface Ranked {
-  view: View;
+  view: SessionView;
   seq: number;
   session: Session;
 }
@@ -196,7 +186,7 @@ interface SetEffect {
 
 type Effect = SetEffect | { kind: "touch"; failures?: number } | { kind: "end" };
 
-const IDLE: View = { state: "ocioso", anim: "ocioso", message: null };
+const IDLE: SessionView = { state: "ocioso", anim: "ocioso", message: null };
 
 function set(
   state: SessionState,
@@ -209,29 +199,17 @@ function set(
 
 const attention = (message: string): SetEffect => set("lampada", "alerta", message, { intro: "acender" });
 
-function withDetail(verb: string, detail: string | null): string {
-  return detail ? `${verb} ${detail}` : `${verb}...`;
+function toolEffect({ toolName, detail }: ClaudeEvent): SetEffect {
+  const anim = (toolName === null ? undefined : TOOL_ANIMS.get(toolName)) ?? "trabalhando";
+  return set("trabalhando", anim, toolMessage(toolName, detail));
 }
 
-function toolEffect(ev: ClaudeEvent): SetEffect {
-  const rule = ev.toolName === null ? undefined : TOOL_RULES.get(ev.toolName);
-  if (rule === undefined) {
-    return set("trabalhando", "trabalhando", ev.toolName ? `Usando ${ev.toolName}` : "Trabalhando...");
-  }
-  const message = rule.verb === null ? "Chamando ajudantes" : withDetail(rule.verb, ev.detail);
-  return set("trabalhando", rule.anim, message);
-}
-
-function permissionMessage(toolName: string | null, detail: string | null): string {
-  const base = "Preciso da sua aprovação para";
-  const verb = toolName === null ? undefined : PERMISSION_VERBS.get(toolName);
-  if (verb !== undefined && detail) return `${base} ${verb} ${detail}`;
-  return `${base} ${toolName ? `usar ${toolName}` : "continuar"}`;
-}
-
-/** Mensagem da notificação; undefined quando o tipo não pede atenção (evento ignorado). */
-function notificationMessage(type: string | null): string | undefined {
-  return type === null ? NOTIFICATION_DEFAULT : NOTIFICATION_MESSAGES.get(type);
+/** Um lembrete não troca a frase do pedido que ainda está aceso, nem reacende o que já foi visto. */
+function notificationEffect(type: string | null, prev: Session | undefined): Effect | null {
+  const message = notificationMessage(type);
+  if (message === undefined) return null;
+  if (REMINDERS.has(type) && prev?.state === "lampada") return prev.acknowledged ? null : { kind: "touch" };
+  return attention(message);
 }
 
 /** Os hooks são assíncronos: um evento do turno anterior pode chegar até este tempo depois do fim dele. */
@@ -266,12 +244,12 @@ function toolEndEffect(prev: Session | undefined): Effect {
 /** Falhar uma vez é rotina (o Claude corrige e segue). O tropeço fica para cada tantas falhas seguidas. */
 const FAILURES_TO_STUMBLE = 3;
 
-function toolFailureEffect(detail: string | null, prev: Session | undefined): Effect {
+function toolFailureEffect(prev: Session | undefined): Effect {
   const failures = (prev?.failures ?? 0) + 1;
   if (failures % FAILURES_TO_STUMBLE !== 0) {
     return isBusy(prev) ? { kind: "touch", failures } : set("trabalhando", null, null, { failures });
   }
-  return set("trabalhando", null, detail ? `Ops: ${detail}` : "Ops!", { intro: "tropeco", failures });
+  return set("trabalhando", null, STUMBLE_MESSAGE, { intro: "tropeco", failures });
 }
 
 function turnEndEffect(prev: Session | undefined, t: number, longTurnMs: number): Effect {
@@ -303,7 +281,7 @@ function sessionStartEffect(folder: string | null, prev: Session | undefined, t:
       : set("ocioso", "ocioso", "Memória organizada!");
   }
   if (prev !== undefined && isBusy(prev) && t - prev.since < LATE_EVENT_MS) return { kind: "touch" };
-  return set("ocioso", "ocioso", folder ? `Olá! Nova sessão em ${folder}` : "Olá!", { intro: "acenar" });
+  return set("ocioso", "ocioso", helloMessage(folder), { intro: "acenar" });
 }
 
 /** Traduz um evento na tabela da ficha. null = evento ignorado. */
@@ -319,7 +297,7 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number, longTu
     case "PreToolUse":
       return toolEffect(ev);
     case "SubagentStart":
-      return set("trabalhando", "ajudantes", "Chamando ajudantes");
+      return set("trabalhando", "ajudantes", HELPERS_MESSAGE);
     case "SubagentStop":
       // Um ajudante em segundo plano pode acabar com o Claude já parado.
       if (prev === undefined || TURN_ENDED.has(prev.state)) return null;
@@ -328,20 +306,17 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number, longTu
     case "PermissionDenied":
       return toolEndEffect(prev);
     case "PostToolUseFailure":
-      return toolFailureEffect(ev.detail, prev);
+      return toolFailureEffect(prev);
     case "PermissionRequest":
       return attention(permissionMessage(ev.toolName, ev.detail));
-    case "Notification": {
-      const message = notificationMessage(ev.notificationType);
-      const alreadySeen = prev?.acknowledged === true && REMINDERS.has(ev.notificationType);
-      return message === undefined || alreadySeen ? null : attention(message);
-    }
+    case "Notification":
+      return notificationEffect(ev.notificationType, prev);
     case "PreCompact":
       return compactEffect(ev.trigger, prev);
     case "Stop":
       return turnEndEffect(prev, t, longTurnMs);
     case "StopFailure":
-      return set("erro", "erro", ev.detail ? `Deu erro: ${ev.detail}` : "Deu erro");
+      return set("erro", "erro", failureMessage(ev.detail));
     case "Interrupt":
       return set("ocioso", "ocioso", "Opa!", { intro: "susto" });
     case "SessionEnd":
@@ -380,6 +355,8 @@ export class PetMachine {
   private restMessage: string | null = null;
   /** Última mensagem mostrada por um evento; o clique no mascote a repete. */
   private lastMessage: string | null = null;
+  /** Por que não há ligação com o Claude Code, para o balão; null: há. */
+  private offlineReason: string | null = null;
   private shown: View;
 
   constructor(
@@ -407,10 +384,12 @@ export class PetMachine {
     this.pruneSessions(t);
 
     const next = this.view();
-    if (next.message !== null) this.lastMessage = next.message;
+    // Era a última sessão, e continua sem ligação: não há tchau nem frase a repetir depois.
+    const offline = next.state === "desconectado";
+    if (next.message !== null && !offline) this.lastMessage = next.message;
     // Com a lâmpada já acesa, nenhuma intro (nem de outra sessão) a apaga e acende de novo.
     const staysLit = this.shown.state === "lampada" && next.state === "lampada";
-    const shownIntro = wasAsleep ? "espreguicar" : staysLit ? null : intro;
+    const shownIntro = offline ? null : wasAsleep ? "espreguicar" : staysLit ? null : intro;
     const unchanged = shownIntro === null && sameView(next, this.shown);
     this.shown = next;
     return unchanged ? null : { ...next, intro: shownIntro };
@@ -418,11 +397,11 @@ export class PetMachine {
 
   /**
    * Clique simples no mascote: pulo e a última mensagem. null quando é ignorado:
-   * dormindo (só o duplo clique acorda) e com a lâmpada acesa (o clique a apaga: `acknowledge`).
+   * dormindo (só o duplo clique acorda), com a lâmpada acesa (o clique a apaga: `acknowledge`) e desconectado.
    */
   poke(): Output | null {
     const view = this.view();
-    if (isAsleep(view.state) || view.state === "lampada") return null;
+    if (isAsleep(view.state) || view.state === "lampada" || view.state === "desconectado") return null;
     return { ...view, message: view.message ?? this.lastMessage, intro: "pulo" };
   }
 
@@ -445,6 +424,27 @@ export class PetMachine {
     // Parado depois do clique, o mascote não repete no balão uma saudação antiga.
     const message = this.shown.state === "ocioso" ? null : this.shown.message;
     return { ...this.shown, message, intro: null };
+  }
+
+  /**
+   * O app conferiu a ligação com o Claude Code: `reason` diz por que não há (null: há). Sem ela, o que se
+   * sabia das sessões não vale mais; um evento que chegue mesmo assim a comprova, enquanto a sessão dele durar.
+   * null quando nada muda na exibição.
+   */
+  setConnection(reason: string | null): Output | null {
+    if (reason === this.offlineReason) return null;
+    const isBack = reason === null && this.view().state === "desconectado";
+    this.offlineReason = reason;
+    if (reason !== null) {
+      this.sessions.clear();
+      this.lastMessage = null;
+    }
+    if (isBack) {
+      this.restBase = this.now();
+      this.restMessage = null;
+    }
+    const output = this.tick();
+    return output && isBack ? { ...output, intro: "acenar" } : output;
   }
 
   /** Pasta do projeto da sessão que está com a lâmpada acesa; null sem lâmpada ou sem projeto. */
@@ -546,12 +546,18 @@ export class PetMachine {
   }
 
   private view(): View {
-    const top = this.top()?.view ?? { ...IDLE, message: this.restMessage };
+    const top = this.top()?.view ?? this.resting();
     return top.state === "ocioso" ? this.withSleep(top, this.now()) : top;
   }
 
+  /** Sem sessões: desconectado, se não há ligação; senão, ocioso (e depois dormindo). */
+  private resting(): View {
+    if (this.offlineReason === null) return { ...IDLE, message: this.restMessage };
+    return { state: "desconectado", anim: "desconectado", message: this.offlineReason };
+  }
+
   /** Estado da sessão considerando expiração (comemorando/erro), lâmpada já vista e inatividade. */
-  private effective(session: Session, t: number): View {
+  private effective(session: Session, t: number): SessionView {
     const { celebrateMs, errorMs, sleepAfterMs, staleLampMs, staleWorkMs } = this.options;
     const age = t - session.since;
     const expired =
@@ -588,7 +594,7 @@ function newSession(t: number): Session {
   };
 }
 
-function outranks(view: View, seq: number, best: Ranked): boolean {
+function outranks(view: SessionView, seq: number, best: Ranked): boolean {
   const diff = PRIORITY[view.state] - PRIORITY[best.view.state];
   return diff > 0 || (diff === 0 && seq > best.seq);
 }

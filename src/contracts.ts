@@ -103,6 +103,14 @@ export interface MenuActionPayload {
 export const isMenuActionPayload = (value: unknown): value is MenuActionPayload =>
   isRecord(value) && value.action === "catalogo";
 
+/** `message`: por que não há ligação com o Claude Code e o que fazer; null: há ligação. */
+export interface ConnectionPayload {
+  message: string | null;
+}
+
+export const isConnectionPayload = (value: unknown): value is ConnectionPayload =>
+  isRecord(value) && (value.message === null || (typeof value.message === "string" && value.message !== ""));
+
 export interface HooksReinstalledPayload {
   ok: boolean;
   message: string;

@@ -3,8 +3,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  type ConnectionPayload,
   type DragPayload,
   type HooksReinstalledPayload,
+  isConnectionPayload,
   isDragPayload,
   isHooksReinstalledPayload,
   isMenuActionPayload,
@@ -19,13 +21,11 @@ import type { ContentSize } from "./layout";
 import { loadSkinFromPayload, type LoadedSkin } from "./skin";
 import { type ClaudeEvent, isClaudeEvent } from "./stateMachine";
 
-export interface ServerStatus {
-  ok: boolean;
-  port: number;
-  message: string | null;
+export async function connectionStatus(): Promise<ConnectionPayload> {
+  const status = await invoke<unknown>("connection_status");
+  if (!isConnectionPayload(status)) throw new Error("connection_status respondeu num formato inesperado.");
+  return status;
 }
-
-export const serverStatus = (): Promise<ServerStatus> => invoke<ServerStatus>("server_status");
 
 export async function getSettings(): Promise<Settings> {
   return parseSettings(await invoke<unknown>("get_settings"));
@@ -59,13 +59,9 @@ async function listenValidated<T>(
   });
 }
 
-const isServerError = (payload: unknown): payload is { message?: unknown } =>
-  typeof payload === "object" && payload !== null;
-
 export interface BackendHandlers {
   onClaudeEvent(event: ClaudeEvent): void;
-  /** `message` null: o Rust não explicou o erro. */
-  onServerError(message: string | null): void;
+  onConnection(connection: ConnectionPayload): void;
   onSettings(settings: Settings): void;
   onPointer(pointer: PointerPayload): void;
   onDrag(drag: DragPayload): void;
@@ -75,9 +71,7 @@ export interface BackendHandlers {
 
 export async function listenToBackend(handlers: BackendHandlers): Promise<void> {
   await listenValidated("claude-event", isClaudeEvent, handlers.onClaudeEvent);
-  await listenValidated("server-error", isServerError, ({ message }) =>
-    handlers.onServerError(typeof message === "string" ? message : null),
-  );
+  await listenValidated("connection", isConnectionPayload, handlers.onConnection);
   await listen<unknown>("settings-changed", ({ payload }) => {
     let settings: Settings;
     try {

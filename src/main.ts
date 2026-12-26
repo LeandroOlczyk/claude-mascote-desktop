@@ -9,8 +9,6 @@ import { browserScheduler, Sprite } from "./sprite";
 import { PetMachine } from "./stateMachine";
 
 const TICK_MS = 1_000;
-const SERVER_DOWN_MESSAGE =
-  "Não consegui iniciar o servidor local. Feche o programa que usa a porta e abra o ClaudePet de novo.";
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -18,12 +16,13 @@ function requireElement<T extends HTMLElement>(id: string): T {
   return element as T;
 }
 
-async function reportServerStatus(controller: PetController): Promise<void> {
+/** `isStale`: um aviso de mudança chegou antes da resposta, e é mais novo que ela. */
+async function showConnection(controller: PetController, isStale: () => boolean): Promise<void> {
   try {
-    const status = await backend.serverStatus();
-    if (!status.ok) controller.notice(status.message ?? SERVER_DOWN_MESSAGE, { error: true });
+    const { message } = await backend.connectionStatus();
+    if (!isStale()) controller.setConnection(message);
   } catch (error) {
-    console.error("[ClaudePet] Falha ao consultar server_status", error);
+    console.error("[ClaudePet] Falha ao consultar a ligação com o Claude Code", error);
   }
 }
 
@@ -75,10 +74,14 @@ async function start(): Promise<void> {
   window.setInterval(() => controller.tick(), TICK_MS);
 
   let settingsReceived = false;
+  let connectionReceived = false;
   try {
     await backend.listenToBackend({
       onClaudeEvent: (event) => controller.handleEvent(event),
-      onServerError: (message) => controller.notice(message ?? SERVER_DOWN_MESSAGE, { error: true }),
+      onConnection: ({ message }) => {
+        connectionReceived = true;
+        controller.setConnection(message);
+      },
       onSettings: (next) => {
         settingsReceived = true;
         void settings.apply(next);
@@ -94,7 +97,7 @@ async function start(): Promise<void> {
 
   const first = await initialSettings();
   if (!settingsReceived) await settings.apply(first);
-  await reportServerStatus(controller);
+  await showConnection(controller, () => connectionReceived);
 }
 
 start().catch((error: unknown) => console.error("[ClaudePet] Falha ao iniciar o mascote", error));

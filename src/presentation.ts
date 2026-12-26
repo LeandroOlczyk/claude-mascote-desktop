@@ -19,6 +19,9 @@ export const canSpeak = (prefs: Prefs): boolean => prefs.balao && !prefs.naoPert
 export const WORK_BUBBLE_MS = 3_000;
 export const WORK_BUBBLE_GAP_MS = 10_000;
 
+/** O motivo de estar desconectado pede para ser lido, mas não fica: um clique o mostra de novo. */
+export const OFFLINE_BUBBLE_MS = 10_000;
+
 /** Resposta ao clique num mascote que dorme: o clique simples não acorda. */
 export const SLEEPING_HINT = "Zzz… dê dois cliques para me acordar";
 
@@ -32,9 +35,12 @@ const SILENT: BubblePlan = { message: null, sticky: false, announce: false, thro
 
 /**
  * Balão de um estado do Claude: a lâmpada fica até a próxima mensagem; só lâmpada e erro são anunciados;
- * trabalhando e pensando somem em 3 s e são espaçados.
+ * trabalhando e pensando somem em 3 s e são espaçados. Desconectado é um aviso do próprio app: aparece sempre.
  */
 export function bubbleFor(output: Pick<Output, "state" | "message">, prefs: Prefs): BubblePlan {
+  if (output.state === "desconectado") {
+    return { message: output.message, sticky: false, announce: !prefs.naoPerturbe, ttlMs: OFFLINE_BUBBLE_MS, throttled: false };
+  }
   if (!canSpeak(prefs)) return SILENT;
   const working = output.state === "trabalhando" || output.state === "pensando";
   return {
@@ -77,12 +83,13 @@ export function introFor(output: Pick<Output, "intro">, prefs: Prefs): AnimName 
   return prefs.naoPerturbe ? null : output.intro;
 }
 
-/** A animação em loop de fato: arrastar vence; olhar para o cursor só vale em ocioso. */
+/** A animação em loop de fato: desconectado não reage; arrastar vence o resto; olhar para o cursor só vale em ocioso. */
 export function displayAnim(
   output: Pick<Output, "state" | "anim">,
   gaze: GazeAnim | null,
   dragging: boolean,
 ): AnimName {
+  if (output.state === "desconectado") return output.anim;
   if (dragging) return "pendurado";
   if (gaze !== null && output.state === "ocioso" && output.anim === "ocioso") return gaze;
   return output.anim;

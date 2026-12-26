@@ -38,6 +38,7 @@ Se não conseguir ligar ao Claude Code, o instalador avisa e termina mesmo assim
 
 - **Um clique** no mascote: ele dá um pulinho e repete a última mensagem. Com a lâmpada acesa (o Claude esperando você), o clique apaga a lâmpada e traz para a frente a janela do Claude que está esperando. Ela só volta a acender com um pedido novo.
 - **Dois cliques** com ele dormindo: ele acorda.
+- **Cinza, com uma tomada solta**: ele está desligado do Claude Code. Um clique mostra o que fazer.
 - **Arrastar**: segure o mascote e solte onde quiser. Perto de um canto da tela, ele gruda.
 - **Botão direito** no mascote (ou no ícone dele, perto do relógio): abre o menu.
 
@@ -86,11 +87,14 @@ Ele **mantém** a pasta `%APPDATA%\ClaudePet` (suas configurações e personagen
 
 ## Problemas comuns
 
-**O mascote não reage ao Claude Code.**
-Clique com o botão direito no mascote e escolha **Reinstalar hooks do Claude Code**. Depois abra uma nova conversa no Claude Code.
+**O mascote ficou cinza, com uma tomada solta em cima.**
+Ele está desligado do Claude Code. Clique nele: o balão diz o que fazer.
 
-**Aparece que a porta está em uso.**
-Outro programa (ou outro ClaudePet aberto) está usando a porta. Feche o ClaudePet pelo menu (**Sair**) e abra de novo. Se continuar, reinicie o computador.
+- Se o balão falar em **Reinstalar hooks do Claude Code**: clique com o botão direito no mascote, escolha esse item e abra uma nova conversa no Claude Code. Ele volta à cor normal sozinho.
+- Se o balão pedir para fechar e abrir o ClaudePet: outro programa pode estar usando a porta dele. Feche pelo menu (**Sair**) e abra de novo. Se continuar, reinicie o computador.
+
+**O mascote está com a cor normal, mas não reage ao Claude Code.**
+Clique com o botão direito no mascote e escolha **Reinstalar hooks do Claude Code**. Depois abra uma nova conversa no Claude Code.
 
 **Desliguei o ClaudePet nos aplicativos de inicialização do Windows, mas o menu continua com "Iniciar com o Windows" marcado.**
 O Windows guarda essa escolha num lugar separado, que o ClaudePet não lê. Para ligar ou desligar, prefira o item **Iniciar com o Windows** do menu do mascote.

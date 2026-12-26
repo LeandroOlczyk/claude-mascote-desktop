@@ -1165,6 +1165,28 @@
         "h": 16
       },
       "duration": 120
+    },
+    {
+      "filename": "tomada_0",
+      "frame": {
+        "x": 0,
+        "y": 225,
+        "w": 15,
+        "h": 19
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 15,
+        "h": 19
+      },
+      "sourceSize": {
+        "w": 15,
+        "h": 19
+      },
+      "duration": 1000
     }
   ],
   "meta": {
@@ -1174,7 +1196,7 @@
     "format": "RGBA8888",
     "size": {
       "w": 144,
-      "h": 225
+      "h": 244
     },
     "scale": "1",
     "frameTags": [
@@ -1254,6 +1276,12 @@
         "name": "exclamacao",
         "from": 49,
         "to": 52,
+        "direction": "forward"
+      },
+      {
+        "name": "tomada",
+        "from": 53,
+        "to": 53,
         "direction": "forward"
       }
     ]

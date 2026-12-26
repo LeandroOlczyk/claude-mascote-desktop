@@ -43,13 +43,11 @@ const MAX_TRIGGER: usize = 40;
 const MAX_DETAIL: usize = 120;
 const MAX_PROJECT: usize = 120;
 
-/// Estado do servidor, consultado pelo frontend na inicialização (`server_status`).
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+/// Como ficou a subida do servidor.
+#[derive(Debug, Clone, Copy)]
 pub struct ServerStatus {
     pub ok: bool,
     pub port: u16,
-    pub message: Option<String>,
 }
 
 /// Evento enviado ao frontend (`claude-event`).
@@ -513,27 +511,25 @@ fn is_invisible_format(c: char) -> bool {
     )
 }
 
-/// Texto do balão para porta ocupada: até 110 caracteres, para caber em 4 linhas de ~32 (os testes conferem).
-fn port_in_use_message(port: u16) -> String {
-    let other = suggested_port(port);
-    format!(
-        "Porta {port} em uso. Feche o outro ClaudePet ou rode ClaudePet.exe --install-hooks \
-         --port {other} e reabra o app."
-    )
-}
-
-/// Porta vizinha para sugerir ao usuário (a anterior, se esta já é a última).
+/// Porta vizinha para sugerir no log (a anterior, se esta já é a última).
 fn suggested_port(port: u16) -> u16 {
     port.checked_add(1)
         .unwrap_or_else(|| port.saturating_sub(1))
 }
 
-/// Sobe o servidor numa thread. Se a porta estiver ocupada, devolve o estado de erro
-/// (também emitido como `server-error`) para o frontend consultar via `server_status`.
+/// Sobe o servidor numa thread. O motivo de uma falha vai para o log.
 pub fn start(app: AppHandle, port: u16) -> ServerStatus {
     let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
         Ok(listener) => listener,
-        Err(err) => return report_bind_failure(&app, port, &err),
+        Err(err) => {
+            log_error!(
+                "server",
+                "não consegui escutar na porta {port}: {err}. Se outro programa a usa, rode \
+                 ClaudePet.exe --install-hooks --port {} e reabra o app.",
+                suggested_port(port)
+            );
+            return ServerStatus { ok: false, port };
+        }
     };
     let spawned = thread::Builder::new()
         .name("claudepet-server".into())
@@ -541,33 +537,12 @@ pub fn start(app: AppHandle, port: u16) -> ServerStatus {
     match spawned {
         Ok(_) => {
             log_info!("server", "escutando em 127.0.0.1:{port}");
-            ServerStatus {
-                ok: true,
-                port,
-                message: None,
-            }
+            ServerStatus { ok: true, port }
         }
         Err(err) => {
             log_error!("server", "falha ao criar a thread do servidor: {err}");
-            ServerStatus {
-                ok: false,
-                port,
-                message: Some("Não foi possível iniciar o servidor. Reabra o ClaudePet.".into()),
-            }
+            ServerStatus { ok: false, port }
         }
-    }
-}
-
-fn report_bind_failure(app: &AppHandle, port: u16, err: &io::Error) -> ServerStatus {
-    let message = port_in_use_message(port);
-    log_error!("server", "{message} (erro: {err})");
-    if let Err(emit_err) = app.emit("server-error", serde_json::json!({ "message": message })) {
-        log_error!("server", "falha ao emitir server-error: {emit_err}");
-    }
-    ServerStatus {
-        ok: false,
-        port,
-        message: Some(message),
     }
 }
 
@@ -761,8 +736,6 @@ fn now_ms() -> u64 {
 mod tests {
     use super::*;
     use std::sync::mpsc;
-
-    use crate::config;
 
     const PORT: u16 = 47823;
 
@@ -1125,21 +1098,9 @@ mod tests {
     }
 
     #[test]
-    fn port_in_use_message_is_actionable() {
-        assert_eq!(
-            port_in_use_message(47823),
-            "Porta 47823 em uso. Feche o outro ClaudePet ou rode ClaudePet.exe --install-hooks \
-             --port 47824 e reabra o app."
-        );
-        assert!(port_in_use_message(65535).contains("--port 65534 "));
-    }
-
-    #[test]
-    fn port_in_use_message_fits_the_bubble_for_every_port() {
-        let longest = (config::MIN_PORT..=u16::MAX)
-            .map(|port| port_in_use_message(port).chars().count())
-            .max();
-        assert_eq!(longest, Some(110));
+    fn suggested_port_is_a_valid_neighbor() {
+        assert_eq!(suggested_port(47823), 47824);
+        assert_eq!(suggested_port(u16::MAX), u16::MAX - 1);
     }
 
     #[test]

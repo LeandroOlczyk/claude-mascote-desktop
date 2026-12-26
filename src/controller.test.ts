@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BubbleOptions } from "./bubble";
-import { CATALOG_STEP_MS } from "./catalog";
+import { ANIM_LABELS, CATALOG_STEP_MS } from "./catalog";
 import { type BubbleView, FOCUS_FAILED_MESSAGE, LAMP_CLICK_COOLDOWN_MS, NOTHING_YET_MESSAGE, PetController, type PetView } from "./controller";
-import { SLEEPING_HINT, WORK_BUBBLE_GAP_MS, WORK_BUBBLE_MS } from "./presentation";
+import { OFFLINE_BUBBLE_MS, SLEEPING_HINT, WORK_BUBBLE_GAP_MS, WORK_BUBBLE_MS } from "./presentation";
 import type { Scheduler } from "./sprite";
 import { type AnimName, ANIM_CATALOG, type ClaudeEvent, PetMachine } from "./stateMachine";
 
@@ -51,7 +51,6 @@ const view: PetView = {
   play: (anim) => calls.push(`play:${anim}`),
   setLoop: (anim) => calls.push(`loop:${anim}`),
   playIntro: (intro, then) => calls.push(`intro:${intro}>${then}`),
-  tagFor: (anim) => `tag_${anim}`,
 };
 const bubble: BubbleView = { show: (message, options) => bubbles.push({ message, options }) };
 
@@ -78,7 +77,7 @@ describe("eventos do Claude Code", () => {
   it("toca a animação e mostra o balão", () => {
     pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
     expect(calls).toEqual(["play:martelando"]);
-    expect(lastBubble()).toEqual({ message: "Rodando ls", options: expect.objectContaining({ sticky: false, announce: false }) });
+    expect(lastBubble()).toEqual({ message: "Rodando um comando", options: expect.objectContaining({ sticky: false, announce: false }) });
   });
 
   it("intro toca uma vez e depois o loop", () => {
@@ -143,7 +142,7 @@ describe("balão desligado e não perturbe", () => {
     bubbles.length = 0;
     pet.setPrefs({ balao: true, naoPerturbe: false });
     expect(lastBubble()).toEqual({
-      message: "Preciso da sua aprovação para rodar rm x",
+      message: "Preciso da sua aprovação para rodar um comando",
       options: expect.objectContaining({ sticky: true, announce: false }),
     });
   });
@@ -168,7 +167,7 @@ describe("balão desligado e não perturbe", () => {
     bubbles.length = 0;
     pet.click();
     expect(calls).toEqual(["intro:pulo>martelando"]);
-    expect(lastBubble()).toEqual({ message: "Rodando ls", options: expect.objectContaining({ announce: false }) });
+    expect(lastBubble()).toEqual({ message: "Rodando um comando", options: expect.objectContaining({ announce: false }) });
   });
 
   it("não perturbe: o clique pula, mas sem balão", () => {
@@ -247,7 +246,7 @@ describe("clique", () => {
     pet.click();
     await vi.waitFor(() => expect(lastBubble()?.message).not.toBeNull());
     expect(lastBubble()).toEqual({
-      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para rodar rm x`,
+      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para rodar um comando`,
       options: { sticky: false, announce: true },
     });
     expect(machine.current().state).toBe("ocioso");
@@ -255,12 +254,12 @@ describe("clique", () => {
 
   it("janela não encontrada com outra sessão esperando: o balão fica, com o pedido dela", async () => {
     focus.mockResolvedValue(false);
-    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Bash", detail: "rm b" }));
+    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Edit", detail: "b.ts" }));
     pet.handleEvent(event("PermissionRequest", { sessionId: "a", toolName: "Bash", detail: "rm a" }));
     pet.click();
     await vi.waitFor(() => expect(lastBubble()?.message).toContain(FOCUS_FAILED_MESSAGE));
     expect(lastBubble()).toEqual({
-      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para rodar rm b`,
+      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para editar b.ts`,
       options: { sticky: true, announce: true },
     });
   });
@@ -379,11 +378,11 @@ describe("Ver todas as animações", () => {
     for (let i = 1; i < ANIM_CATALOG.length; i++) scheduler.fire();
     clock += WORK_BUBBLE_GAP_MS;
     expect(played()).toEqual(ANIM_CATALOG.map((anim) => `play:${anim}`));
-    expect(bubbles[0]?.message).toBe("ocioso (tag_ocioso)");
-    expect(bubbles[ANIM_CATALOG.length - 1]?.message).toBe("pulo (tag_pulo)");
+    expect(bubbles[0]?.message).toBe(ANIM_LABELS.ocioso);
+    expect(bubbles[ANIM_CATALOG.length - 1]?.message).toBe(ANIM_LABELS.desconectado);
     scheduler.fire();
     expect(calls[calls.length - 1]).toBe("play:martelando");
-    expect(lastBubble()?.message).toBe("Rodando ls");
+    expect(lastBubble()?.message).toBe("Rodando um comando");
     expect(scheduler.count).toBe(0);
   });
 
@@ -424,14 +423,14 @@ describe("Ver todas as animações", () => {
     pet.click();
     expect(calls).toEqual(["play:martelando"]);
     expect(scheduler.count).toBe(0);
-    expect(lastBubble()?.message).toBe("Rodando ls");
+    expect(lastBubble()?.message).toBe("Rodando um comando");
   });
 
   it("funciona com o balão desligado: o nome da animação é o ponto da demonstração", () => {
     pet.setPrefs({ balao: false, naoPerturbe: true });
     bubbles.length = 0;
     pet.startCatalog();
-    expect(bubbles[0]?.message).toContain("ocioso");
+    expect(bubbles[0]?.message).toBe(ANIM_LABELS.ocioso);
   });
 
   it("iniciar de novo recomeça sem acumular timers", () => {
@@ -439,7 +438,62 @@ describe("Ver todas as animações", () => {
     scheduler.fire();
     pet.startCatalog();
     expect(scheduler.count).toBe(1);
-    expect(lastBubble()?.message).toBe("ocioso (tag_ocioso)");
+    expect(lastBubble()?.message).toBe(ANIM_LABELS.ocioso);
+  });
+});
+
+describe("ligação com o Claude Code", () => {
+  const REASON = "Estou desligado";
+  const NOTICE = { sticky: false, ttlMs: OFFLINE_BUBBLE_MS };
+
+  it("sem ligação mostra o motivo uma vez, lido pelo leitor de tela, e de novo a cada clique, sem pular", () => {
+    pet.setConnection(REASON);
+    pet.tick();
+    expect(calls).toEqual(["play:desconectado"]);
+    expect(bubbles).toEqual([{ message: REASON, options: expect.objectContaining({ ...NOTICE, announce: true }) }]);
+    pet.click();
+    pet.doubleClick();
+    expect(calls).toEqual(["play:desconectado"]);
+    expect(bubbles).toHaveLength(2);
+    expect(lastBubble()).toEqual({ message: REASON, options: expect.objectContaining({ ...NOTICE, announce: false }) });
+  });
+
+  it("aparece com o balão desligado e em não perturbe (aí sem leitor de tela)", () => {
+    pet.setPrefs({ balao: false, naoPerturbe: true });
+    pet.setConnection(REASON);
+    expect(lastBubble()).toEqual({ message: REASON, options: expect.objectContaining({ announce: false }) });
+    pet.click();
+    expect(lastBubble()?.message).toBe(REASON);
+  });
+
+  it("não olha o cursor nem muda ao ser arrastado", () => {
+    pet.setConnection(REASON);
+    calls.length = 0;
+    pet.setGaze("olhar_direita");
+    pet.setDragging(true);
+    pet.setDragging(false);
+    expect(calls).toEqual([]);
+  });
+
+  it("a volta acena e tira o motivo do balão; o aviso que vem depois fica", () => {
+    pet.setConnection(REASON);
+    calls.length = 0;
+    pet.setConnection(null);
+    expect(calls).toEqual(["intro:acenar>ocioso"]);
+    expect(lastBubble()?.message).toBeNull();
+    pet.notice("Pronto! Reabra o Claude Code.", { error: false });
+    pet.tick();
+    expect(lastBubble()?.message).toBe("Pronto! Reabra o Claude Code.");
+  });
+
+  it("no meio do catálogo, só aparece quando ele termina", () => {
+    pet.startCatalog();
+    calls.length = 0;
+    pet.setConnection(REASON);
+    expect(calls).toEqual([]);
+    pet.click();
+    expect(calls).toEqual(["play:desconectado"]);
+    expect(lastBubble()?.message).toBe(REASON);
   });
 });
 
@@ -460,11 +514,11 @@ describe("falha ao tocar", () => {
 });
 
 describe("balões de trabalho", () => {
-  const work = (detail: string) => pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail }));
+  const work = (detail: string) => pet.handleEvent(event("PreToolUse", { toolName: "Edit", detail }));
 
   it("somem em 3 s", () => {
-    work("ls");
-    expect(lastBubble()).toEqual({ message: "Rodando ls", options: expect.objectContaining({ ttlMs: WORK_BUBBLE_MS, sticky: false }) });
+    work("a");
+    expect(lastBubble()).toEqual({ message: "Editando a", options: expect.objectContaining({ ttlMs: WORK_BUBBLE_MS, sticky: false }) });
     expect(WORK_BUBBLE_MS).toBe(3_000);
   });
 
@@ -472,10 +526,10 @@ describe("balões de trabalho", () => {
     work("a");
     clock += 1_000;
     work("b");
-    expect(bubbles.map((shown) => shown.message)).toEqual(["Rodando a", null]);
+    expect(bubbles.map((shown) => shown.message)).toEqual(["Editando a", null]);
     clock += WORK_BUBBLE_GAP_MS - 1_000;
     work("c");
-    expect(lastBubble()?.message).toBe("Rodando c");
+    expect(lastBubble()?.message).toBe("Editando c");
   });
 
   it("pensando também é espaçado", () => {
@@ -489,11 +543,11 @@ describe("balões de trabalho", () => {
     work("a");
     clock += 1_000;
     pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
-    expect(lastBubble()?.message).toBe("Preciso da sua aprovação para rodar rm x");
+    expect(lastBubble()?.message).toBe("Preciso da sua aprovação para rodar um comando");
     expect(lastBubble()?.options).toMatchObject({ sticky: true, announce: true });
     expect(lastBubble()?.options.ttlMs).toBeUndefined();
-    pet.handleEvent(event("StopFailure", { detail: "limite" }));
-    expect(lastBubble()?.message).toBe("Deu erro: limite");
+    pet.handleEvent(event("StopFailure", { detail: "rate_limit" }));
+    expect(lastBubble()?.message).toBe("Cheguei ao limite de uso do Claude");
     expect(lastBubble()?.options.ttlMs).toBeUndefined();
     pet.handleEvent(event("Stop"));
     expect(lastBubble()?.message).toBe("Pronto!");
@@ -505,6 +559,6 @@ describe("balões de trabalho", () => {
     clock += 1_000;
     work("b");
     pet.click();
-    expect(lastBubble()?.message).toBe("Rodando b");
+    expect(lastBubble()?.message).toBe("Editando b");
   });
 });

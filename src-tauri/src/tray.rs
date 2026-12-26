@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 use crate::autostart::{self, RegistryRunEntry};
 use crate::color::BodyColor;
 use crate::config::{self, Change, Settings, SCALES};
-use crate::server::ServerStatus;
+use crate::connection::{self, Connection};
 use crate::skins::Roots;
 use crate::state::{SettingsStore, WindowState};
 use crate::window_pos::Corner;
@@ -532,16 +532,17 @@ fn reinstall_hooks(app: &AppHandle) {
         log_error!("bandeja", "A reinstalação dos hooks já está em andamento.");
         return;
     }
-    let port = app.state::<ServerStatus>().port;
+    let port = app.state::<Connection>().port();
     let thread_app = app.clone();
     let spawned = std::thread::Builder::new()
         .name("claudepet-hooks".into())
         .spawn(move || {
-            let (ok, message) = match hooks_installer::reinstall(port) {
-                Ok(message) => (true, message),
-                Err(message) => (false, message),
-            };
+            let result = hooks_installer::reinstall(port);
             REINSTALLING.finish();
+            // Antes do aviso: a volta da ligação troca o balão, e quem fica é o aviso.
+            connection::refresh(&thread_app);
+            let (ok, message) =
+                reinstall_notice(result, thread_app.state::<Connection>().problem());
             notify(&thread_app, ok, message);
         });
     if let Err(error) = spawned {
@@ -554,6 +555,16 @@ fn reinstall_hooks(app: &AppHandle) {
     }
 }
 
+/// O aviso depois de reinstalar. Reinstalar não basta se ainda não há ligação (o servidor local não
+/// subiu): aí vale o que fazer (`problem`), e não um "Pronto!".
+fn reinstall_notice(result: Result<String, String>, problem: Option<&str>) -> (bool, String) {
+    match (result, problem) {
+        (Ok(done), None) => (true, done),
+        (Ok(_), Some(problem)) => (false, problem.to_owned()),
+        (Err(failure), _) => (false, failure),
+    }
+}
+
 fn emit(app: &AppHandle, event: &str, payload: impl Serialize + Clone) {
     if let Err(error) = app.emit(event, payload) {
         log_error!("bandeja", "falha ao emitir {event}: {error}");
@@ -563,6 +574,20 @@ fn emit(app: &AppHandle, event: &str, payload: impl Serialize + Clone) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reinstalar_so_diz_pronto_se_a_ligacao_voltou() {
+        let (done, failed) = (|| Ok("Pronto".to_owned()), || Err("Falhou".to_owned()));
+        assert_eq!(reinstall_notice(done(), None), (true, "Pronto".to_owned()));
+        assert_eq!(
+            reinstall_notice(done(), Some("Reabra")),
+            (false, "Reabra".to_owned())
+        );
+        assert_eq!(
+            reinstall_notice(failed(), Some("Reabra")),
+            (false, "Falhou".to_owned())
+        );
+    }
 
     #[test]
     fn ids_fixos() {

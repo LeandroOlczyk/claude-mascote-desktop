@@ -31,6 +31,7 @@ const FALLBACK: Readonly<Partial<Record<AnimName, AnimName>>> = {
   tchau: "feliz",
   espreguicar: "ocioso",
   pulo: "feliz",
+  desconectado: "ocioso",
 };
 
 export interface SkinConfig {

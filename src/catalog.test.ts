@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CATALOG_STEP_MS, CatalogTour, catalogLabel } from "./catalog";
+import { ANIM_LABELS, CATALOG_STEP_MS, CatalogTour } from "./catalog";
 import { ANIM_CATALOG } from "./stateMachine";
 
 describe("CatalogTour", () => {
@@ -37,12 +37,10 @@ describe("CatalogTour", () => {
   });
 });
 
-describe("catalogLabel", () => {
-  it("mostra o nome lógico e a tag da skin", () => {
-    expect(catalogLabel("martelando", "work_bash")).toBe("martelando (work_bash)");
-  });
-
-  it("sem skin mostra só o nome", () => {
-    expect(catalogLabel("pulo", null)).toBe("pulo");
+describe("ANIM_LABELS", () => {
+  it("cada animação tem um nome próprio, sem o nome interno", () => {
+    const labels = ANIM_CATALOG.map((anim) => ANIM_LABELS[anim]);
+    expect(new Set(labels).size).toBe(ANIM_CATALOG.length);
+    for (const label of labels) expect(label).toMatch(/^[A-ZÀ-Ý][^_()]+$/);
   });
 });

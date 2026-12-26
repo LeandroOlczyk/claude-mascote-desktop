@@ -34,6 +34,7 @@ const TAGS_ESPERADAS = {
   tchau: 'bye',
   pendurado: 'dangle',
   pulo: 'jump',
+  desconectado: 'offline',
 };
 
 const MAXIMO_OBJETO = 24;
@@ -149,8 +150,8 @@ describe('skins/_comum', () => {
     });
   }
 
-  test('os 13 objetos existem e todos são usados (nada sobrando em _comum)', () => {
-    const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao'];
+  test('os 14 objetos existem e todos são usados (nada sobrando em _comum)', () => {
+    const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao', 'tomada'];
     const nomes = sheet.meta.frameTags.map((t) => t.name);
     assert.deepEqual([...nomes].sort(), [...esperados].sort());
     const usados = new Set(Object.values(objetos).flatMap((lista) => lista.flatMap((o) => [o.tag, o.abertura ?? o.tag])));

@@ -64,10 +64,11 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 | espreguicar, olhar_esquerda, olhar_direita | acordar; cursor perto, de um lado | ocioso |
 | pendurado | enquanto o usuário arrasta o mascote | susto |
 | pulo | clique no corpo | feliz |
+| desconectado | sem ligação com o Claude Code (na skin `claude`, corpo cinza e murcho) | ocioso |
 
 ## Objetos (`skins/_comum`)
 
-Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem e exclamação são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo. Os ajudantes são cópias do corpo (tag de `trabalhando`) em metade da escala.
+Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem, exclamação e tomada são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo. Os ajudantes são cópias do corpo (tag de `trabalhando`) em metade da escala.
 
 - `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 1 a 6 quadros de no máximo 24×24 (cada objeto pode ter o seu tamanho).
 - `_comum/objetos.json`: `{ "<animação lógica>": [ { "tag": "terminal", "ponto": "mao", "deslocamento": [dx, dy] } ] }`, com `ponto` igual a `"cabeca"` ou `"mao"`.
