@@ -71,7 +71,6 @@ export const ANIM_CATALOG = [
   "erro",
   "susto",
   "dormindo",
-  "dormindo_noite",
   "espreguicar",
   "cafe",
   "lendo",
@@ -79,6 +78,12 @@ export const ANIM_CATALOG = [
   "pendurado",
   "pulo",
   "carinho",
+  "carinho_dormindo",
+  "plantinha",
+  "fones",
+  "borboleta",
+  "aniversario",
+  "meia_noite",
   "desconectado",
 ] as const;
 

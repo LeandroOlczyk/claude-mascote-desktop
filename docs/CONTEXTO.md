@@ -22,21 +22,20 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
 ## Pastas
 - `src/` — `main.ts` (partida), `controller.ts` (liga máquina, sprite, balão, cliques, olhar, arrasto), `stateMachine.ts` (evento → estado; pura), `messages.ts` (frases do balão),
   `presentation.ts` (saída da máquina + preferências → animação/balão), `settingsApplier.ts`, `interaction.ts` (regras de clique/arrasto/olhar; puras),
-  `pointerBinding.ts` (DOM + evento `pointer`), `hitmask.ts` (máscara alfa por quadro), `skin.ts`, `overlays.ts` (objetos e lugares dos ajudantes), `helpers.ts` (que agentes estão trabalhando), `readyTasks.ts` (tarefas longas prontas que o usuário não viu), `helperCrew.ts` (os pets pequenos: andar, trabalhar, acenar), `hoverDetail.ts` (detalhes com o cursor parado em cima), `idleLife.ts` (café, livro e touca),
+  `pointerBinding.ts` (DOM + evento `pointer`), `hitmask.ts` (máscara alfa por quadro), `skin.ts`, `overlays.ts` (objetos e lugares dos ajudantes), `helpers.ts` (que agentes estão trabalhando), `readyTasks.ts` (tarefas longas prontas que o usuário não viu), `helperCrew.ts` (os pets pequenos: andar, trabalhar, acenar), `hoverDetail.ts` (detalhes com o cursor parado em cima), `idleLife.ts` (manias, aniversário e virada do ano), `calendar.ts` (o que cada data traz), `costume.ts` (gorro, chapéu e touca),
   `propTransition.ts` (notebook abrindo e fechando), `palette.ts` (os três tons de cada cor), `layout.ts` (tamanho do canvas e da janela), `sprite.ts`, `catalog.ts` ("Ver todas as animações"), `bubble.ts`, `backend.ts` (invoke/eventos validados),
   `contracts.ts` + `json.ts` (validação do que vem do Rust).
-- `src-tauri/src/` — `lib.rs` (CLI, comandos `#[tauri::command]`, partida), `config.rs`, `color.rs`, `skins.rs`, `server.rs`, `connection.rs` (há ligação com o Claude Code?), `usage.rs` (tokens, lidos da conversa gravada), `hooks_installer.rs`, `tray.rs` (menu único
+- `src-tauri/src/` — `lib.rs` (CLI, comandos `#[tauri::command]`, partida), `config.rs`, `color.rs`, `birthday.rs`, `skins.rs`, `server.rs`, `connection.rs` (há ligação com o Claude Code?), `usage.rs` (tokens, lidos da conversa gravada), `hooks_installer.rs`, `tray.rs` (menu único
   da bandeja e do botão direito), `pointer.rs` (amostragem do cursor, click-through, arrasto), `focus.rs` (achar/trazer a janela do projeto),
   `watcher.rs` (tela cheia e monitores), `window_pos.rs` (cálculo puro de posição), `placement.rs` (cálculo → janela), `state.rs`, `win32.rs` (todo o `unsafe`),
   `app_log.rs` (`log_error!`/`log_info!`), `single_instance.rs`, `autostart.rs` (entrada Run), `backups.rs` (poda dos backups do settings.json).
-- `src-tauri/windows/hooks.nsh` — ganchos do instalador NSIS (`bundle.windows.nsis.installerHooks`).
 - `skins/` — `claude/` (skin.json, sheet.json, sheet.png), `_comum/` (objetos: sheet + `objetos.json`), `LEIAME.md` (como fazer uma skin). Empacotada como recurso.
-- `tools/` — `gen-sprite.mjs`, `skin-claude.test.mjs`, `send-event.ps1`.
+- `tools/` — `gen-sprite.mjs`, `skin-claude.test.mjs`, `send-event.ps1`. `src-tauri/windows/hooks.nsh`: ganchos do instalador NSIS (`bundle.windows.nsis.installerHooks`).
 
 ## Contratos (detalhes na ficha da Fase 2)
 - config.json (`%APPDATA%\ClaudePet\config.json`, dono `config.rs`, gravação mescla e preserva chaves desconhecidas): `porta` (1024–65535, 47823),
   `personagem` ("claude"), `cor` (terracota|azul|verde|lilas|rosa; troca os tons #D97757, #B5573A e #E4A089 da arte), `escala` (2|3|4, 3; substitui a do skin.json), `canto` (inferior-direito|inferior-esquerdo|superior-direito|superior-esquerdo|null),
-  `posicao` ({x,y} físicos ou null), `minutosParaDormir` (1–30, 5), `balao` (true), `naoPerturbe` (false). Valor inválido → padrão daquela chave.
+  `posicao` ({x,y} físicos ou null), `minutosParaDormir` (1–30, 5), `balao` (true), `naoPerturbe` (false), `aniversario` ({dia, mes} ou null). Valor inválido → padrão daquela chave.
 - Comandos: `connection_status` → `{message: motivo|null}` (null = há ligação), `get_settings`, `load_skin({nome})` → `{nome, manifesto, atlas, imagem: data URL, comum|null}`, `set_click_through({ignore})`,
   `start_drag({grabX, grabY})` (ponto de pega, lógico), `open_menu`, `focus_waiting_window({project})` → bool, `set_content_size({width,height})` (lógicos, 96–640), `task_tokens({sessionId, agoMs})` e `conversation_tokens({sessionId})` → número|null (não deu para contar).
 - Eventos: `claude-event` `{sessionId, agentId, event, toolName, detail, notificationType, trigger, project, receivedAt}` (agentId = `agent_id`, só nos eventos de um agente; project = pasta em que a conversa começou, tirada do cwd e do transcript_path; trigger = "manual"|"auto" no PreCompact), `connection {message}` (só quando muda),
@@ -46,8 +45,9 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
   `"async": true`, `"timeout": 5`; variante PowerShell sem proxy. O texto `X-ClaudePet` no comando marca as entradas do mascote.
 - Skins: raízes `%APPDATA%\ClaudePet\skins\<nome>` (vence) e recursos do app (em debug, `skins/` do repositório). Nome `^[a-z0-9][a-z0-9_-]{0,39}$`;
   `_` reservado; links/junções recusados; JSON ≤ 1 MB, PNG ≤ 8 MB. skin.json: `{nome, quadro, escala, fps, cabeca, mao, tags:{<animação lógica>: <tag>}}`.
-  Obrigatórias: ocioso, trabalhando, alerta, dormindo, feliz; as outras caem num fallback (`skin.ts`, `skins/LEIAME.md`). Catálogo: 29 animações lógicas.
-- Objetos (`_comum/objetos.json`): `{ <animação lógica>: [{tag, ponto: "cabeca"|"mao", deslocamento:[dx,dy], abertura?: tag}] }`; âncora = centro da base do quadro do objeto.
+  Obrigatórias: ocioso, trabalhando, alerta, dormindo, feliz; as outras caem num fallback (`skin.ts`, `skins/LEIAME.md`). Catálogo: 34 animações lógicas e 3 enfeites.
+- Objetos (`_comum/objetos.json`): `{ <animação lógica>: [{tag, ponto: "cabeca"|"mao", deslocamento:[dx,dy], abertura?: tag}] }`; âncora = centro da base do quadro do objeto. O das cenas (`CENAS` no gen-sprite) tem 48×48 e anda quadro a quadro com o corpo.
+  Enfeites (`costume.ts`; prévia aprovada): camada entre o corpo e os objetos, que segue o slice "cabeca" do sheet.json; saem se a cabeça está ocupada (lâmpada, antena, nuvem…). Gorro 1–25/12, chapéu 31/12 e 1º/1, touca 22 h–6 h.
 
 ## Padrões e decisões
 - TypeScript `strict`; texto do Claude Code só por `textContent`. Tudo que vem do Rust é validado (`contracts.ts`). Máquina de estados com relógio injetado.
@@ -63,7 +63,7 @@ Mascote em pixel art no canto da tela que reage aos hooks do Claude Code. Uso pe
   Agente interno do Claude Code, que não avisa o começo, não aparece. O mascote ignora as ferramentas deles; cada pedido (do Claude ou de um ajudante) tem a própria lâmpada, que só quem pediu ou o usuário apaga (a de um lembrete sem pedido conhecido, o próximo evento de qualquer um).
 - Quem chama e tarefa pronta (prévia aprovada pelo dono): o balão da lâmpada diz o projeto (o primeiro nome vale até o SessionEnd) e quantas conversas mais esperam; um clique por conversa. Tarefa de 5 min ou mais (`readyTurnMs`; soma o trabalho entre dois pedidos do usuário, sem o tempo parado) deixa a bandeirinha até o clique ou a conversa voltar a andar; o `idle_prompt` dela é ignorado.
 - Tokens (`usage.rs`; prévia aprovada): só os novos (entrada + cache gravado + saída, por id de resposta, com os ajudantes), do pedido ao fim da tarefa. O `transcript_path` só vale se for um `.jsonl` dentro de `projects` do Claude Code (conferido antes de tocar no disco) e não sai do Rust; leitura do fim para o começo, com limite; compactou → sem tamanho até a próxima resposta.
-- Cursor em cima: parado 450 ms abre os detalhes (`detail()`), que vencem os balões de trabalho e perdem para lâmpada, erro e desconectado; clique, arrasto e carinho os fecham até o cursor sair. Carinho: 3 voltas em 2,5 s. Cenas raras (`IdleLife`): após 1 min parado, 20 s, uma a cada 30 min, fora do "Não perturbe".
+- Cursor em cima: parado 450 ms abre os detalhes (`detail()`), que vencem os balões de trabalho e perdem para lâmpada, erro e desconectado; clique, arrasto e carinho os fecham até o cursor sair. Carinho: 3 voltas em 2,5 s. Dormindo, sorri sem acordar. Manias (`IdleLife`): após 1 min parado, até 20 s, em rodízio, uma a cada 30 min, fora do "Não perturbe"; aniversário (meio minuto parado) e virada do ano (primeira hora, até dormindo) são uma vez no dia, na memória (reabrir pode repetir). A cena que começou vai até o fim, mesmo se ele adormecer; um aviso no balão a adia.
 - Reações na medida: turno de 1 min ou mais (`longTurnMs`) termina em confete, os outros em sorriso (`sorrir`); o tropeço só vem a cada 3 falhas de ferramenta seguidas (`FAILURES_TO_STUMBLE`), e as outras não mudam nada na tela.
 - Uma instância por usuário (`single_instance.rs`, evento nomeado do Windows; nome próprio em debug): abrir de novo só traz de volta o mascote oculto.
 - Foco: `"focusable": false` (WS_EX_NOACTIVATE) + subclasse que responde `MA_NOACTIVATE` a `WM_MOUSEACTIVATE`. Só o clique na lâmpada ou na bandeirinha muda o primeiro

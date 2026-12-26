@@ -30,7 +30,6 @@ const TAGS_ESPERADAS = {
   erro: 'error',
   susto: 'startle',
   dormindo: 'sleep',
-  dormindo_noite: 'sleep', // o mesmo corpo, com a touca
   espreguicar: 'stretch',
   cafe: 'coffee',
   lendo: 'read',
@@ -39,7 +38,27 @@ const TAGS_ESPERADAS = {
   pulo: 'jump',
   carinho: 'pet',
   desconectado: 'offline',
+  carinho_dormindo: 'sleep_pet',
+  plantinha: 'water',
+  fones: 'music',
+  borboleta: 'butterfly',
+  aniversario: 'birthday',
+  meia_noite: 'new_year',
 };
+
+// As cenas: [quadros, tag do objeto]. O objeto tem o tamanho do quadro do corpo e anda junto com ele, quadro a quadro.
+const CENAS = {
+  carinho_dormindo: [6, 'coracao_pequeno'],
+  plantinha: [14, 'plantinha'],
+  fones: [12, 'fones'],
+  borboleta: [26, 'borboleta'],
+  aniversario: [10, 'bolo'],
+  meia_noite: [18, 'fogos'],
+};
+const OBJETOS_DAS_CENAS = Object.values(CENAS).map(([, objeto]) => objeto);
+
+// O que vai na cabeça: quem põe e tira é o app (src/costume.ts).
+const ENFEITES = ['touca', 'gorro', 'chapeu'];
 
 // O que os ajudantes fazem, com a quantidade de quadros de cada tag.
 const TAGS_AJUDANTES = {
@@ -93,11 +112,12 @@ describe('skins/claude', () => {
   });
 
   for (const [logica, nome] of Object.entries(TAGS_ESPERADAS)) {
-    test(`tag ${nome} (${logica}): 4 a 8 quadros do tamanho do corpo, dentro da imagem`, () => {
+    test(`tag ${nome} (${logica}): quadros do tamanho do corpo, dentro da imagem`, () => {
       const tag = tagPorNome(sheet, nome);
       assert.ok(tag, `a tag ${nome} não existe no sheet.json`);
       const quadros = quadrosDaTag(sheet, tag);
-      assert.ok(quadros.length >= 4 && quadros.length <= 8, `${quadros.length} quadros`);
+      if (logica in CENAS) assert.equal(quadros.length, CENAS[logica][0]);
+      else assert.ok(quadros.length >= 4 && quadros.length <= 8, `${quadros.length} quadros`);
       for (const quadro of quadros) {
         assert.deepEqual([quadro.frame.w, quadro.frame.h], [largura, altura]);
         assert.ok(Number.isInteger(quadro.duration) && quadro.duration > 0, 'duration em ms');
@@ -106,6 +126,18 @@ describe('skins/claude', () => {
       }
     });
   }
+
+  test('o slice da cabeça vale desde o primeiro quadro, que é o ponto cabeca, e fica dentro do corpo', () => {
+    const [slice, ...outros] = sheet.meta.slices;
+    assert.equal(slice.name, 'cabeca');
+    assert.equal(outros.length, 0);
+    assert.equal(slice.keys[0].frame, 0);
+    assert.deepEqual([slice.keys[0].bounds.x, slice.keys[0].bounds.y], skin.cabeca);
+    for (const { frame, bounds } of slice.keys) {
+      assert.ok(frame < sheet.frames.length);
+      assert.ok(bounds.x >= 13 && bounds.x <= 34 && bounds.y >= 18 && bounds.y <= 37, `quadro ${frame}: ${bounds.x},${bounds.y}`);
+    }
+  });
 
   test('cabeca e mao ficam dentro do quadro', () => {
     for (const ponto of [skin.cabeca, skin.mao]) {
@@ -147,8 +179,22 @@ describe('skins/_comum', () => {
     assert.equal(quadrosDaTag(sheet, tagPorNome(sheet, 'lampada')).length, 1);
   });
 
-  test('cada tag do sheet.json tem de 1 a 6 quadros (9 nos ajudantes) de até 24×24 dentro da imagem', () => {
-    for (const tag of sheet.meta.frameTags.filter(({ name }) => !(name in TAGS_BANDEIRA))) {
+  test('o objeto de cada cena acompanha o corpo: mesma quantidade, mesmas durações, quadro inteiro', () => {
+    const corpo = lerJson('claude', 'sheet.json');
+    for (const [logica, [, objeto]] of Object.entries(CENAS)) {
+      assert.deepEqual(objetos[logica], [{ tag: objeto, ponto: 'cabeca', deslocamento: [0, 22] }], logica);
+      const doCorpo = quadrosDaTag(corpo, tagPorNome(corpo, TAGS_ESPERADAS[logica]));
+      const doObjeto = quadrosDaTag(sheet, tagPorNome(sheet, objeto));
+      assert.deepEqual(doObjeto.map((q) => q.duration), doCorpo.map((q) => q.duration), logica);
+      for (const quadro of doObjeto) {
+        assert.deepEqual([quadro.frame.w, quadro.frame.h], [48, 48], logica);
+        assertDentro(quadro, png, logica);
+      }
+    }
+  });
+
+  test('cada tag do resto do sheet.json tem de 1 a 6 quadros (9 nos ajudantes) de até 24×24 dentro da imagem', () => {
+    for (const tag of sheet.meta.frameTags.filter(({ name }) => !(name in TAGS_BANDEIRA) && !OBJETOS_DAS_CENAS.includes(name))) {
       const quadros = quadrosDaTag(sheet, tag);
       if (tag.name in TAGS_AJUDANTES) assert.equal(quadros.length, TAGS_AJUDANTES[tag.name], tag.name);
       else assert.ok(quadros.length >= 1 && quadros.length <= 6, `${tag.name}: ${quadros.length} quadros`);
@@ -182,10 +228,10 @@ describe('skins/_comum', () => {
     });
   }
 
-  test('os 18 objetos existem e são usados, e o resto são os ajudantes e a bandeirinha (nada sobrando em _comum)', () => {
-    const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao', 'tomada', 'coracao', 'caneca', 'livro', 'touca'];
+  test('os objetos existem e são usados, e o resto são os enfeites, os ajudantes e a bandeirinha (nada sobrando em _comum)', () => {
+    const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao', 'tomada', 'coracao', 'caneca', 'livro', ...OBJETOS_DAS_CENAS];
     const nomes = sheet.meta.frameTags.map((t) => t.name);
-    assert.deepEqual([...nomes].sort(), [...esperados, ...Object.keys(TAGS_AJUDANTES), ...Object.keys(TAGS_BANDEIRA)].sort());
+    assert.deepEqual([...nomes].sort(), [...esperados, ...ENFEITES, ...Object.keys(TAGS_AJUDANTES), ...Object.keys(TAGS_BANDEIRA)].sort());
     const usados = new Set(Object.values(objetos).flatMap((lista) => lista.flatMap((o) => [o.tag, o.abertura ?? o.tag])));
     assert.deepEqual([...usados].sort(), [...esperados].sort());
   });

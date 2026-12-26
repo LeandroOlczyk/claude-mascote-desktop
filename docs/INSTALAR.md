@@ -43,8 +43,9 @@ Se não conseguir ligar ao Claude Code, o instalador avisa e termina mesmo assim
 - **Cinza, com uma tomada solta**: ele está desligado do Claude Code. Um clique mostra o que fazer.
 - **Pets pequenos ao lado dele**: são os ajudantes que o Claude chamou, um para cada agente. Eles trabalham ali e vão embora quando terminam. Um "+2" quer dizer que há mais dois que não couberam.
 - **Parar o mouse em cima dele**: o balão conta o que ele está fazendo, há quanto tempo e o tamanho da conversa. Some quando o mouse sai.
-- **Carinho**: passe o mouse de um lado para o outro em cima dele, sem apertar o botão. Ele fecha os olhos e solta um coração.
-- **Café, livro e touca**: às vezes, quando está parado, ele toma um café (de manhã) ou lê um livro. À noite, dorme de touca.
+- **Carinho**: passe o mouse de um lado para o outro em cima dele, sem apertar o botão. Ele fecha os olhos e solta um coração. Dormindo, ele sorri sem acordar.
+- **Manias**: às vezes, quando está parado, ele toma um café (de manhã), lê um livro, rega a plantinha, ouve música (sem som) ou recebe a visita de uma borboleta. À noite, dorme de touca.
+- **Datas especiais**: gorro de Natal de 1º a 25 de dezembro; chapéu de festa em 31 de dezembro e 1º de janeiro, com fogos à meia-noite; e bolo no seu aniversário, se você disser a data no menu.
 - **Arrastar**: segure o mascote e solte onde quiser. Perto de um canto da tela, ele gruda.
 - **Botão direito** no mascote (ou no ícone dele, perto do relógio): abre o menu.
 
@@ -57,10 +58,11 @@ Itens do menu:
 - **Tamanho**: aumenta ou diminui.
 - **Canto**: escolhe o canto da tela.
 - **Minutos até dormir**: quanto tempo parado até ele dormir.
+- **Meu aniversário**: escolha o mês e o dia para ganhar um bolo na data. Ela fica só no seu computador; **Nenhum** apaga.
 - **Balão de fala**: liga ou desliga os balões.
 - **Não perturbe**: o mascote fica quieto.
 - **Iniciar com o Windows**: marcado, o ClaudePet abre sozinho quando você liga o computador.
-- **Ver todas as animações**: mostra o que ele sabe fazer.
+- **Ver todas as animações**: mostra o que ele sabe fazer e os enfeites, em qualquer época do ano. Leva quase dois minutos; um clique nele para.
 - **Reinstalar hooks do Claude Code**: liga o mascote ao Claude Code de novo.
 - **Ocultar mascote** / **Mostrar mascote**: esconde ou mostra.
 - **Sair**: fecha o ClaudePet.

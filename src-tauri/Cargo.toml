@@ -1,6 +1,6 @@
 [package]
 name = "claude-pet"
-version = "0.1.7"
+version = "0.1.8"
 description = "Mascote em pixel art que reage aos hooks do Claude Code"
 edition = "2021"
 

@@ -7,10 +7,11 @@ import {
   canSpeak,
   DEFAULT_PREFS,
   displayAnim,
-  enjoysPetting,
   introFor,
   isUrgent,
   OFFLINE_BUBBLE_MS,
+  pettingAnim,
+  restOf,
   type Surroundings,
   WORK_BUBBLE_GAP_MS,
   WORK_BUBBLE_MS,
@@ -152,10 +153,12 @@ describe("bubbleForHover", () => {
 });
 
 describe("estados que não se distraem", () => {
-  it("avisos são urgentes; dormindo ele também não quer carinho", () => {
+  it("avisos são urgentes e não deixam lugar para carinho; dormindo, o carinho é outro", () => {
     const states = ["lampada", "erro", "trabalhando", "pensando", "comemorando", "ocioso", "dormindo", "desconectado"] as const;
     expect(states.filter(isUrgent)).toEqual(["lampada", "erro", "desconectado"]);
-    expect(states.filter(enjoysPetting)).toEqual(["trabalhando", "pensando", "comemorando", "ocioso"]);
+    expect(states.filter((state) => pettingAnim(state) === "carinho")).toEqual(["trabalhando", "pensando", "comemorando", "ocioso"]);
+    expect(states.filter((state) => pettingAnim(state) === null)).toEqual(["lampada", "erro", "desconectado"]);
+    expect(pettingAnim("dormindo")).toBe("carinho_dormindo");
   });
 });
 
@@ -170,7 +173,7 @@ describe("canSpeak", () => {
 describe("displayAnim", () => {
   const idle = out({ state: "ocioso", anim: "ocioso", message: null });
   const asleep = out({ state: "dormindo", anim: "dormindo", message: null });
-  const around = (extra: Partial<Surroundings> = {}): Surroundings => ({ gaze: null, dragging: false, scene: null, night: false, ...extra });
+  const around = (extra: Partial<Surroundings> = {}): Surroundings => ({ gaze: null, dragging: false, scene: null, ...extra });
 
   it("olhar só vale em ocioso", () => {
     expect(displayAnim(idle, around({ gaze: "olhar_direita" }))).toBe("olhar_direita");
@@ -200,10 +203,18 @@ describe("displayAnim", () => {
     expect(displayAnim(out({ state: "ocioso", anim: "organizando" }), around({ scene: "lendo" }))).toBe("organizando");
   });
 
-  it("a touca é só para dormir à noite", () => {
-    expect(displayAnim(asleep, around({ night: true }))).toBe("dormindo_noite");
-    expect(displayAnim(asleep, around())).toBe("dormindo");
-    expect(displayAnim(idle, around({ night: true }))).toBe("ocioso");
-    expect(displayAnim(asleep, around({ night: true, dragging: true }))).toBe("pendurado");
+  it("dormindo, a cena que está acontecendo aparece até o fim", () => {
+    expect(displayAnim(asleep, around({ scene: "meia_noite" }))).toBe("meia_noite");
+    expect(displayAnim(asleep, around({ scene: "aniversario", gaze: "olhar_direita" }))).toBe("aniversario");
+    expect(displayAnim(asleep, around({ scene: "meia_noite", dragging: true }))).toBe("pendurado");
+    expect(displayAnim(out(), around({ scene: "meia_noite" }))).toBe("martelando");
+  });
+
+  it("descansa parado ou dormindo, e em mais nada", () => {
+    expect(restOf(idle)).toBe("awake");
+    expect(restOf(asleep)).toBe("asleep");
+    expect(restOf(out())).toBeNull();
+    expect(restOf(out({ state: "ocioso", anim: "tchau" }))).toBeNull();
+    expect(restOf(out({ state: "lampada", anim: "alerta" }))).toBeNull();
   });
 });

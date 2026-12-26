@@ -3,10 +3,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BubbleOptions } from "./bubble";
-import { type PetActions, PetController, TASK_COUNT_DELAY_MS } from "./controller";
-import { SCENE_AFTER_MS, SCENE_MS } from "./idleLife";
+import type { Costume } from "./costume";
+import { type PetActions, PetController, TASK_COUNT_DELAY_MS, REPLY_BUBBLE_MS } from "./controller";
+import { BIRTHDAY_AFTER_MS, SCENE_AFTER_MS, SCENE_MS } from "./idleLife";
 import { HOVER_DWELL_MS, HOVER_LEAVE_MS } from "./interaction";
-import { DEFAULT_PREFS } from "./presentation";
+import { DEFAULT_PREFS, SLEEPING_HINT } from "./presentation";
 import { type AnimName, type ClaudeEvent, PetMachine } from "./stateMachine";
 
 const SECOND = 1_000;
@@ -14,6 +15,7 @@ const MINUTE = 60 * SECOND;
 const OVER = [70, 100] as const;
 
 let calls: string[];
+let costume: Costume | null;
 let bubble: { message: string | null; options: BubbleOptions };
 let bubbleCalls: number;
 let tokens: { task: number | null; conversation: number | null };
@@ -60,17 +62,24 @@ beforeEach(() => {
     taskTokens: vi.fn(() => Promise.resolve(tokens.task)),
     conversationTokens: vi.fn(() => Promise.resolve(tokens.conversation)),
   };
+  pet = build();
+  pet.start();
+  setInterval(() => pet.tick(), SECOND);
+});
+
+function build(): PetController {
   const now = () => Date.now();
   const scheduler = {
     setTimeout: (callback: () => void, ms: number) => setTimeout(callback, ms) as unknown as number,
     clearTimeout: (handle: number) => clearTimeout(handle),
   };
-  pet = new PetController(
+  return new PetController(
     new PetMachine({}, now),
     {
       play: (anim: AnimName) => calls.push(anim),
       setLoop: (anim: AnimName) => calls.push(anim),
       playIntro: (intro: AnimName, then: AnimName) => calls.push(`${intro}>${then}`),
+      setCostume: (next) => (costume = next),
       setHelpers: () => undefined,
       setFlag: () => undefined,
     },
@@ -85,9 +94,7 @@ beforeEach(() => {
     now,
     () => new Date(),
   );
-  pet.start();
-  setInterval(() => pet.tick(), SECOND);
-});
+}
 
 afterEach(() => vi.useRealTimers());
 
@@ -291,7 +298,6 @@ describe("carinho", () => {
   it.each<[string, () => void]>([
     ["com a lâmpada", () => send("PermissionRequest", { toolName: "Bash" })],
     ["com um erro", () => send("StopFailure")],
-    ["dormindo", () => send("SessionEnd")],
     ["desconectado", () => pet.setConnection("Estou desligado")],
     ["no catálogo", () => pet.startCatalog()],
     ["sendo arrastado", () => pet.setDragging(true)],
@@ -299,6 +305,17 @@ describe("carinho", () => {
     prepare();
     await stroke(6);
     expect(calls.filter((call) => call.startsWith("carinho"))).toEqual([]);
+  });
+
+  it("dormindo, sorri sem acordar e volta a dormir", async () => {
+    await pass(6 * MINUTE);
+    expect(loop()).toBe("dormindo");
+    await stroke(4);
+    expect(loop()).toBe("carinho_dormindo>dormindo");
+    expect(bubble.message).toBeNull();
+    await pass(10 * SECOND);
+    pet.click();
+    expect(bubble.message).toBe(SLEEPING_HINT);
   });
 
   it("fecha os detalhes, e com o botão apertado não é carinho", async () => {
@@ -322,12 +339,21 @@ describe("carinho", () => {
 });
 
 describe("vida própria", () => {
+  /** A primeira mania do dia 24, pelo rodízio. */
+  const restart = (date: Date) => {
+    vi.setSystemTime(date);
+    pet = build();
+    pet.start();
+    calls = [];
+  };
+  beforeEach(() => restart(new Date(2026, 10, 24, 15)));
+
   it("parado por um minuto, lê um livro por um tempo; o cursor não o distrai", async () => {
     await pass(SCENE_AFTER_MS + SECOND);
     expect(loop()).toBe("lendo");
     pet.setGaze("olhar_direita");
     expect(loop()).toBe("lendo");
-    await pass(SCENE_MS);
+    await pass(SCENE_MS.lendo);
     expect(loop()).toBe("olhar_direita");
   });
 
@@ -356,12 +382,127 @@ describe("vida própria", () => {
     expect(calls).not.toContain("lendo");
   });
 
-  it("dormindo, põe a touca quando a noite chega", async () => {
-    vi.setSystemTime(new Date(2026, 11, 26, 21, 50));
+  it("o enfeite troca sozinho quando a hora e o dia viram, sem mexer na animação", async () => {
+    restart(new Date(2026, 10, 30, 21, 50));
+    expect(costume).toBeNull();
     await pass(6 * MINUTE);
-    expect(loop()).toBe("dormindo");
+    const before = [...calls];
     await pass(5 * MINUTE);
-    expect(loop()).toBe("dormindo_noite");
+    expect(costume).toBe("touca");
+    await pass(2 * 60 * MINUTE);
+    expect(costume).toBe("gorro");
+    expect(calls).toEqual(before);
+  });
+
+  describe("festas", () => {
+    const BIRTHDAY = { dia: 24, mes: 11 };
+
+    it.each([1, 5])("no aniversário, parado há meio minuto: bolo e parabéns, uma vez no dia (dorme em %d min)", async (sleep) => {
+      pet.setSleepMinutes(sleep);
+      pet.setBirthday(BIRTHDAY);
+      await pass(BIRTHDAY_AFTER_MS + SECOND);
+      expect(loop()).toBe("aniversario");
+      expect(bubble).toEqual({
+        message: "Feliz aniversário!",
+        options: { sticky: false, announce: false, ttlMs: SCENE_MS.aniversario },
+      });
+      await pass(SCENE_MS.aniversario);
+      expect(loop()).toBe("ocioso");
+      edit();
+      send("Stop");
+      await pass(2 * MINUTE);
+      expect(calls.filter((call) => call === "aniversario")).toHaveLength(1);
+    });
+
+    it("à meia-noite, mesmo dormindo: fogos com o ano que começa, e volta a dormir", async () => {
+      restart(new Date(2026, 11, 31, 23, 50));
+      expect(costume).toBe("chapeu");
+      await pass(10 * MINUTE - SECOND);
+      expect(loop()).toBe("dormindo");
+      await pass(SECOND);
+      expect(loop()).toBe("meia_noite");
+      expect(bubble.message).toBe("Feliz 2027!");
+      await pass(SCENE_MS.meia_noite);
+      expect(loop()).toBe("dormindo");
+      await pass(5 * MINUTE);
+      expect(calls.filter((call) => call === "meia_noite")).toHaveLength(1);
+    });
+
+    it("à meia-noite, trabalhando, ele espera terminar; com a lâmpada, também", async () => {
+      restart(new Date(2026, 11, 31, 23, 59));
+      edit();
+      await pass(2 * MINUTE);
+      send("PermissionRequest", { toolName: "Bash" });
+      await pass(2 * MINUTE);
+      expect(calls).not.toContain("meia_noite");
+      pet.click();
+      send("Stop");
+      await pass(10 * SECOND);
+      expect(calls).toContain("meia_noite");
+    });
+
+    it("com o balão desligado, só a cena; no não perturbe, nem ela", async () => {
+      pet.setBirthday(BIRTHDAY);
+      pet.setPrefs({ balao: true, naoPerturbe: true });
+      await pass(3 * MINUTE);
+      expect(calls).not.toContain("aniversario");
+      pet.setPrefs({ balao: false, naoPerturbe: false });
+      await pass(BIRTHDAY_AFTER_MS + SECOND);
+      expect(loop()).toBe("aniversario");
+      expect(bubble.message).toBeNull();
+    });
+
+    it("não cobre um erro do app, e com o cursor em cima toma o lugar dos detalhes", async () => {
+      pet.setBirthday(BIRTHDAY);
+      pet.notice("Não achei a pasta", { error: true });
+      await pass(BIRTHDAY_AFTER_MS + SECOND);
+      expect(loop()).toBe("aniversario");
+      expect(bubble.message).toBe("Não achei a pasta");
+
+      restart(new Date(2026, 10, 24, 15));
+      pet.setBirthday(BIRTHDAY);
+      send("SessionStart");
+      await pass(5 * SECOND);
+      await hover();
+      await pass(BIRTHDAY_AFTER_MS + SECOND);
+      expect(bubble.message).toBe("Feliz aniversário!");
+    });
+
+    it("adormecer no meio não corta o bolo nem os parabéns", async () => {
+      pet.setSleepMinutes(1);
+      pet.setBirthday(BIRTHDAY);
+      await pass(24 * SECOND);
+      pet.setDragging(true);
+      pet.setDragging(false);
+      await pass(37 * SECOND); // dormiu aos 60 s, com o bolo na tela
+      expect(loop()).toBe("aniversario");
+      expect(bubble.message).toBe("Feliz aniversário!");
+      await pass(SCENE_MS.aniversario);
+      expect(loop()).toBe("dormindo");
+    });
+
+    it("escolher a data de hoje: primeiro a confirmação, inteira, depois o bolo", async () => {
+      await pass(BIRTHDAY_AFTER_MS + SECOND);
+      // Na ordem em que o Rust manda: o aviso e depois as configurações, que avançam os timers.
+      pet.notice("Anotado!", { error: false });
+      pet.setBirthday(BIRTHDAY);
+      pet.setSleepMinutes(5);
+      expect(bubble.message).toBe("Anotado!");
+      await pass(REPLY_BUBBLE_MS - SECOND);
+      expect(bubble.message).toBe("Anotado!");
+      expect(calls).not.toContain("aniversario");
+      await pass(2 * SECOND);
+      expect(loop()).toBe("aniversario");
+      expect(bubble.message).toBe("Feliz aniversário!");
+    });
+
+    it("um clique encerra a festa", async () => {
+      pet.setBirthday(BIRTHDAY);
+      await pass(BIRTHDAY_AFTER_MS + SECOND);
+      pet.click();
+      expect(loop()).toBe("pulo>ocioso");
+      expect(bubble.message).not.toBe("Feliz aniversário!");
+    });
   });
 });
 

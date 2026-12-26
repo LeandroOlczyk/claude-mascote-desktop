@@ -2,6 +2,7 @@
 // (canvas + balão) e o alinhamento ao canto. Puro: sem DOM nem Tauri.
 
 import type { Corner } from "./contracts";
+import { COSTUME_OBJECTS } from "./costume";
 import type { Point } from "./json";
 import {
   boundingBox,
@@ -46,7 +47,7 @@ function tagSize(animations: Animations, tag: string): Size | null {
   return frames === undefined || frames.length === 0 ? null : largestFrame(frames);
 }
 
-/** Caixa que contém o corpo, os objetos de todas as animações e os ajudantes. Fixa por skin, canto e escala. */
+/** Caixa que contém o corpo, os objetos de todas as animações, os enfeites e os ajudantes. Fixa por skin, canto e escala. */
 export function computeLayout(
   config: Pick<SkinConfig, "quadro" | "cabeca" | "mao">,
   common: ParsedCommon | null,
@@ -57,9 +58,7 @@ export function computeLayout(
   const objects =
     common === null
       ? []
-      : [...common.table.values()].flatMap((list) =>
-          overlayRects(config, list, (tag) => tagSize(common.animations, tag)),
-        );
+      : overlayRects(config, [...[...common.table.values()].flat(), ...COSTUME_OBJECTS], (tag) => tagSize(common.animations, tag));
   const helpers = helperRects({ w, h }, side);
   const flagSize = common === null ? null : tagSize(common.animations, FLAG_TAG);
   const flag = flagSize === null ? null : flagRect({ w, h }, flagSize);

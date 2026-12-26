@@ -2,7 +2,7 @@
 // Puro: sem DOM nem Tauri.
 
 import type { BubbleOptions } from "./bubble";
-import type { IdleScene } from "./idleLife";
+import type { IdleScene, Rest } from "./idleLife";
 import type { GazeAnim } from "./interaction";
 import type { Speech } from "./messages";
 import type { AnimName, Output, PetState } from "./stateMachine";
@@ -73,8 +73,11 @@ export const bubbleForHover = (speech: Speech, prefs: Prefs): BubblePlan => ({ .
 /** Um aviso que toma o balão de qualquer coisa. */
 export const isUrgent = (state: PetState): boolean => state === "lampada" || state === "erro" || state === "desconectado";
 
-/** Com um aviso na tela ele não se distrai com carinho, e dormindo só o duplo clique o acorda. */
-export const enjoysPetting = (state: PetState): boolean => !isUrgent(state) && state !== "dormindo";
+/** O carinho de cada momento: com um aviso na tela ele não se distrai (null), e dormindo sorri sem acordar. */
+export function pettingAnim(state: PetState): AnimName | null {
+  if (isUrgent(state)) return null;
+  return state === "dormindo" ? "carinho_dormindo" : "carinho";
+}
 
 /** Deixa passar um balão de trabalho por vez, com `gapMs` entre eles. O relógio é injetado. */
 export class BubbleThrottle {
@@ -102,21 +105,27 @@ export function introFor(output: Pick<Output, "intro">, prefs: Prefs): AnimName 
 /** Parado, sem nada para mostrar: é quando ele olha para o cursor ou toma um café. */
 export const isResting = ({ state, anim }: Pick<Output, "state" | "anim">): boolean => state === "ocioso" && anim === "ocioso";
 
+/** O descanso que permite uma cena. */
+export function restOf(output: Pick<Output, "state" | "anim">): Rest {
+  if (isResting(output)) return "awake";
+  return output.anim === "dormindo" ? "asleep" : null;
+}
+
 /** O que, além do estado do Claude, muda a animação. */
 export interface Surroundings {
   gaze: GazeAnim | null;
   dragging: boolean;
   scene: IdleScene | null;
-  night: boolean;
 }
 
-/** A animação em loop de fato: desconectado não reage; arrastar vence o resto; parado, a cena vence o olhar. */
+/** A animação em loop de fato: desconectado não reage; arrastar vence o resto; em descanso, a cena vence o olhar e o sono. */
 export function displayAnim(
   output: Pick<Output, "state" | "anim">,
-  { gaze, dragging, scene, night }: Surroundings,
+  { gaze, dragging, scene }: Surroundings,
 ): AnimName {
   if (output.state === "desconectado") return output.anim;
   if (dragging) return "pendurado";
-  if (isResting(output)) return scene ?? gaze ?? output.anim;
-  return night && output.anim === "dormindo" ? "dormindo_noite" : output.anim;
+  const rest = restOf(output);
+  if (rest === null) return output.anim;
+  return scene ?? (rest === "awake" ? gaze : null) ?? output.anim;
 }

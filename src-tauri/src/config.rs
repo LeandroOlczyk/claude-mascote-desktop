@@ -1,5 +1,5 @@
 //! Configuração do app em `%APPDATA%\ClaudePet\config.json`: a porta do servidor local e as
-//! preferências do mascote (personagem, cor, tamanho, canto, sono, balão, não perturbe).
+//! preferências do mascote (personagem, cor, tamanho, canto, sono, balão, não perturbe, aniversário).
 //!
 //! O arquivo é do usuário e pode ter outras chaves, então a gravação mescla e nunca sobrescreve
 //! um JSON inválido. Um valor inválido vale o padrão só daquela chave, e o arquivo só é reescrito
@@ -16,6 +16,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::birthday::Birthday;
 use crate::color::{BodyColor, DEFAULT_COLOR};
 use crate::fs_atomic;
 use crate::skins;
@@ -33,6 +34,7 @@ const POSITION_KEY: &str = "posicao";
 const SLEEP_KEY: &str = "minutosParaDormir";
 const BUBBLE_KEY: &str = "balao";
 const DND_KEY: &str = "naoPerturbe";
+const BIRTHDAY_KEY: &str = "aniversario";
 const UTF8_BOM: char = '\u{feff}';
 /// Maior config.json aceito (o do app tem poucas dezenas de bytes).
 const MAX_FILE_BYTES: u64 = 64 * 1024;
@@ -275,6 +277,8 @@ pub struct Settings {
     pub minutos_para_dormir: u8,
     pub balao: bool,
     pub nao_perturbe: bool,
+    /// Aniversário do dono; `None`: não escolhido.
+    pub aniversario: Option<Birthday>,
 }
 
 impl Default for Settings {
@@ -288,6 +292,7 @@ impl Default for Settings {
             minutos_para_dormir: 5,
             balao: true,
             nao_perturbe: false,
+            aniversario: None,
         }
     }
 }
@@ -303,6 +308,7 @@ pub enum Change {
     SleepMinutes(u8),
     Bubble(bool),
     DoNotDisturb(bool),
+    Birthday(Option<Birthday>),
     /// Ao soltar a janela: canto em que grudou (ou `None`) e a posição final.
     Dropped {
         corner: Option<Corner>,
@@ -320,6 +326,7 @@ impl Change {
             Change::SleepMinutes(minutes) => settings.minutos_para_dormir = *minutes,
             Change::Bubble(on) => settings.balao = *on,
             Change::DoNotDisturb(on) => settings.nao_perturbe = *on,
+            Change::Birthday(birthday) => settings.aniversario = *birthday,
             Change::Dropped { corner, position } => {
                 settings.canto = *corner;
                 settings.posicao = Some(*position);
@@ -337,6 +344,7 @@ impl Change {
             Change::SleepMinutes(minutes) => vec![(SLEEP_KEY, json!(minutes))],
             Change::Bubble(on) => vec![(BUBBLE_KEY, json!(on))],
             Change::DoNotDisturb(on) => vec![(DND_KEY, json!(on))],
+            Change::Birthday(birthday) => vec![(BIRTHDAY_KEY, json!(birthday))],
             Change::Dropped { corner, position } => vec![
                 (CORNER_KEY, json!(corner.map(Corner::key))),
                 (POSITION_KEY, json!({ "x": position.x, "y": position.y })),
@@ -404,6 +412,7 @@ fn settings_from(object: &Map<String, Value>) -> Settings {
         }),
         balao: field(object, BUBBLE_KEY, default.balao, Value::as_bool),
         nao_perturbe: field(object, DND_KEY, default.nao_perturbe, Value::as_bool),
+        aniversario: field(object, BIRTHDAY_KEY, default.aniversario, parse_birthday),
     }
 }
 
@@ -440,6 +449,15 @@ fn parse_corner(value: &Value) -> Option<Option<Corner>> {
         Value::String(key) => Corner::from_key(key).map(Some),
         _ => None,
     }
+}
+
+/// `null` ou `{ "dia": 15, "mes": 3 }`, de um dia que existe.
+fn parse_birthday(value: &Value) -> Option<Option<Birthday>> {
+    if value.is_null() {
+        return Some(None);
+    }
+    let part = |key: &str| value.get(key).and_then(Value::as_u64);
+    Birthday::new(part("dia")?, part("mes")?).map(Some)
 }
 
 /// `null` ou `{ "x": int, "y": int }` (inteiros de 32 bits).
@@ -649,7 +667,8 @@ mod tests {
         let path = config_in(
             &dir,
             r#"{"porta":47900,"personagem":"pikachu","cor":"lilas","escala":4,"canto":"superior-esquerdo",
-                "posicao":{"x":-1500,"y":200},"minutosParaDormir":30,"balao":false,"naoPerturbe":true}"#,
+                "posicao":{"x":-1500,"y":200},"minutosParaDormir":30,"balao":false,"naoPerturbe":true,
+                "aniversario":{"dia":29,"mes":2}}"#,
         );
 
         let settings = load_settings(&path);
@@ -665,6 +684,7 @@ mod tests {
                 minutos_para_dormir: 30,
                 balao: false,
                 nao_perturbe: true,
+                aniversario: Birthday::new(29, 2),
             }
         );
     }
@@ -713,6 +733,11 @@ mod tests {
             (r#"{"personagem":"_comum"}"#, false),
             (r#"{"personagem":"Claude"}"#, false),
             (r#"{"posicao":{"x":5000000000,"y":0}}"#, false),
+            (r#"{"aniversario":{"dia":15,"mes":3}}"#, true),
+            (r#"{"aniversario":{"dia":31,"mes":2}}"#, false),
+            (r#"{"aniversario":{"dia":15}}"#, false),
+            (r#"{"aniversario":"15/03"}"#, false),
+            (r#"{"aniversario":null}"#, false),
         ] {
             let loaded = load_settings(&config_in(&dir, contents));
             assert_eq!(loaded != Settings::default(), field_ok, "{contents}");
@@ -738,7 +763,7 @@ mod tests {
             serde_json::to_value(&settings).unwrap(),
             serde_json::json!({
                 "personagem": "claude", "cor": "terracota", "escala": 3, "canto": "inferior-direito",
-                "minutosParaDormir": 5, "balao": true, "naoPerturbe": false
+                "minutosParaDormir": 5, "balao": true, "naoPerturbe": false, "aniversario": null
             })
         );
     }
@@ -775,6 +800,26 @@ mod tests {
         assert_eq!(loaded.escala, 4);
         assert_eq!(loaded.canto, None);
         assert_eq!(loaded.posicao, Some(Point { x: 10, y: -20 }));
+    }
+
+    #[test]
+    fn aniversario_e_gravado_lido_de_volta_e_apagado() {
+        let dir = TempDir::new().unwrap();
+        let path = config_in(&dir, r#"{"porta":47900}"#);
+        let birthday = Birthday::new(15, 3);
+
+        save_patch(&path, &Change::Birthday(birthday).patch()).unwrap();
+        assert_eq!(
+            saved_json(&path),
+            serde_json::json!({ "porta": 47900, "aniversario": { "dia": 15, "mes": 3 } })
+        );
+        assert_eq!(load_settings(&path).aniversario, birthday);
+
+        let mut settings = load_settings(&path);
+        Change::Birthday(None).apply(&mut settings);
+        save_patch(&path, &Change::Birthday(None).patch()).unwrap();
+        assert_eq!(settings.aniversario, None);
+        assert_eq!(load_settings(&path).aniversario, None);
     }
 
     #[test]

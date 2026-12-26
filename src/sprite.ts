@@ -1,9 +1,10 @@
-// Toca as tags do Aseprite num canvas: o corpo, os objetos de `_comum` e os ajudantes.
+// Toca as tags do Aseprite num canvas: o corpo, o enfeite da cabeça, os objetos de `_comum` e os ajudantes.
 // O canvas tem o tamanho do layout em pixels da skin; o CSS o amplia na escala, com image-rendering: pixelated.
 // A lógica de "qual quadro e quando" fica em FramePlayer (sem DOM): um único
 // setTimeout pendente por vez, e nenhum quando não há o que animar. O PropTransition usa mais um, só
 // enquanto o notebook abre ou fecha, o HelperCrew outro, só enquanto há ajudantes, e a bandeirinha outro, só ao subir.
 
+import { type Costume, dress, isAsleepAnim } from "./costume";
 import { type CrewStage, HELPER_TAGS, HelperCrew } from "./helperCrew";
 import type { Helper } from "./helpers";
 import { buildMasks, type FrameMask } from "./hitmask";
@@ -12,7 +13,7 @@ import { bodyPixel, FLAG_RISING_TAG, FLAG_TAG, type PetLayout } from "./layout";
 import { anchorPoint, objectRect, type OverlayObject } from "./overlays";
 import { type BodyColor, ORIGINAL_COLOR, recolor } from "./palette";
 import { type OpeningProp, PropTransition } from "./propTransition";
-import { type Animations, type CommonObjects, framesFor, type LoadedSkin, type SheetFrame } from "./skin";
+import { type Animations, type CommonObjects, framesFor, type LoadedSkin, objectsFor, type SheetFrame } from "./skin";
 import type { AnimName } from "./stateMachine";
 
 export interface Scheduler {
@@ -108,6 +109,9 @@ export class FramePlayer {
     this.timer = null;
   }
 }
+
+/** Quanto a cabeça desce quando ele se deita, numa skin que não diz onde ela está em cada quadro. */
+const LYING_HEAD_DROP = 10;
 
 /** Um quadro da subida da bandeirinha sem duração própria. */
 const FLAG_FRAME_MS = 140;
@@ -214,6 +218,7 @@ export class Sprite {
   private frameListener: (() => void) | null = null;
   private readonly prop = new PropTransition(browserScheduler, () => this.redraw());
   private readonly crew = new HelperCrew(browserScheduler, () => performance.now(), () => this.redraw());
+  private costume: Costume | null = null;
   private flagUp = false;
   /** Toca a subida da bandeirinha; `flagFrame` é o que está na tela. */
   private flagPlayer: FramePlayer | null = null;
@@ -256,6 +261,13 @@ export class Sprite {
   /** Os agentes que estão trabalhando: cada um é um pet pequeno. `animated: false`: aparecem e somem no lugar. */
   setHelpers(helpers: readonly Helper[], animated: boolean): void {
     this.crew.setHelpers(helpers, animated);
+  }
+
+  /** O enfeite que ele usa nas animações que têm lugar para um; null: nenhum. */
+  setCostume(costume: Costume | null): void {
+    if (costume === this.costume) return;
+    this.costume = costume;
+    this.redraw();
   }
 
   /** A bandeirinha de tarefa pronta: sobe uma vez e fica parada. `animated: false`: já aparece erguida. */
@@ -366,18 +378,21 @@ export class Sprite {
     this.drawFlag(stage);
     this.drawHelpers(stage);
     this.ctx.drawImage(stage.bodyImage, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
-    this.drawObjects(stage, index);
+    this.drawObjects(stage, frame, index);
     this.drawn = { frame, index };
     this.frameListener?.();
   }
 
-  private drawObjects(stage: Stage, index: number): void {
+  private drawObjects(stage: Stage, body: SheetFrame, index: number): void {
     const common = stage.skin.common;
     if (common === null) return;
+    const { hat, objects } = dress(this.shownAnim, this.costume, objectsFor(stage.skin, this.shownAnim));
+    const hatFrame = hat === null ? undefined : common.animations.get(hat.tag)?.[0];
+    if (hat !== null && hatFrame !== undefined) this.drawObject(stage, hat, hatFrame, this.headOf(stage, body));
     // Abrindo, o quadro da abertura fica no lugar do objeto; fechando, fica por baixo dos objetos da animação nova.
     const moving = this.prop.current();
     if (moving !== null) this.drawObject(stage, moving.object, moving.frame);
-    for (const object of common.table.get(this.shownAnim) ?? []) {
+    for (const object of objects) {
       if (moving !== null && object.abertura !== undefined) continue;
       const frames = common.animations.get(object.tag);
       const frame = frames?.[index % (frames.length || 1)];
@@ -385,9 +400,20 @@ export class Sprite {
     }
   }
 
-  private drawObject({ skin, layout, objectsImage }: Stage, object: OverlayObject, frame: SheetFrame): void {
+  /** O topo da cabeça no quadro do corpo que está na tela. */
+  private headOf({ skin }: Stage, body: SheetFrame): Point {
+    const [x, y] = skin.config.cabeca;
+    return body.head ?? [x, isAsleepAnim(this.shownAnim) ? y + LYING_HEAD_DROP : y];
+  }
+
+  private drawObject(
+    { skin, layout, objectsImage }: Stage,
+    object: OverlayObject,
+    frame: SheetFrame,
+    anchor: Point = anchorPoint(skin.config, object.ponto),
+  ): void {
     if (objectsImage === null) return;
-    const rect = objectRect(anchorPoint(skin.config, object.ponto), object.deslocamento, { w: frame.w, h: frame.h });
+    const rect = objectRect(anchor, object.deslocamento, { w: frame.w, h: frame.h });
     this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, layout.body[0] + rect.x, layout.body[1] + rect.y, frame.w, frame.h);
   }
 

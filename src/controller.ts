@@ -3,13 +3,15 @@
 // então roda nos testes sem DOM nem Tauri.
 
 import type { BubbleOptions } from "./bubble";
-import { ANIM_LABELS, CATALOG_STEP_MS, CatalogTour, DEMO_HELPERS } from "./catalog";
+import { type Birthday, costumeFor } from "./calendar";
+import { type CatalogStep, CatalogTour, DEMO_HELPERS } from "./catalog";
+import type { Costume } from "./costume";
 import type { Helper } from "./helpers";
 import { HoverDetail } from "./hoverDetail";
-import { IdleLife, isNight } from "./idleLife";
+import { IdleLife, type IdleScene, type Rest, SCENE_MS } from "./idleLife";
 import { type GazeAnim, PettingDetector } from "./interaction";
 import type { Point } from "./json";
-import type { Speech } from "./messages";
+import { sceneMessage, type Speech } from "./messages";
 import {
   type BubblePlan,
   BubbleThrottle,
@@ -19,11 +21,11 @@ import {
   canSpeak,
   DEFAULT_PREFS,
   displayAnim,
-  enjoysPetting,
   introFor,
-  isResting,
   isUrgent,
+  pettingAnim,
   type Prefs,
+  restOf,
   SLEEPING_HINT,
 } from "./presentation";
 import type { ReadyTask } from "./readyTasks";
@@ -34,6 +36,8 @@ export interface PetView {
   play(anim: AnimName): void;
   setLoop(anim: AnimName): void;
   playIntro(intro: AnimName, then: AnimName): void;
+  /** O enfeite que ele usa nas animações que têm lugar para um; null: nenhum. */
+  setCostume(costume: Costume | null): void;
   /** Um pet pequeno para cada agente trabalhando. `animated: false`: aparecem e somem no lugar, sem andar. */
   setHelpers(helpers: readonly Helper[], animated: boolean): void;
   /** A bandeirinha de tarefa pronta ao lado do pet. `animated: false`: já aparece erguida. */
@@ -59,7 +63,7 @@ export const FOCUS_FAILED_NOTE = "Abra a janela pela barra de tarefas";
 export const NOTHING_YET_MESSAGE = "Ainda não recebi nada do Claude Code.";
 /** Depois do clique que traz uma janela, o segundo clique de um duplo clique não vira pulo nem traz outra. */
 export const FOCUS_CLICK_COOLDOWN_MS = 600;
-/** Quanto fica no balão a resposta a um clique. */
+/** Quanto fica no balão a resposta a um clique ou um aviso do app. */
 export const REPLY_BUBBLE_MS = 6_000;
 /** O aviso do fim da tarefa pode chegar antes de o Claude Code gravar a última resposta: a conta espera por ela. */
 export const TASK_COUNT_DELAY_MS = 400;
@@ -76,7 +80,7 @@ export class PetController {
   private tourTimer: number | null = null;
   private readonly throttle: BubbleThrottle;
   private clickBlockedUntil = Number.NEGATIVE_INFINITY;
-  /** Até quando o balão é a resposta a um clique; null: não é. */
+  /** Até quando o balão é a resposta a um clique ou um aviso do app que some sozinho; null: não é. */
   private replyUntil: number | null = null;
   /** O aviso do próprio app que está no balão; null: não é um. */
   private notified: { error: boolean } | null = null;
@@ -128,12 +132,13 @@ export class PetController {
   /** Avança os timers da máquina (a cada segundo). */
   tick(): void {
     if (this.tour.running) return;
-    this.applyMachine(this.machine.tick());
+    this.passTime(this.machine.tick());
     this.endReply();
     this.showCompany();
     this.hover.update();
-    this.life.update(isResting(this.shown) && !this.dragging && !this.prefs.naoPerturbe);
+    const scene = this.life.update(this.rest(), this.replyUntil === null);
     this.refreshLoop();
+    if (scene !== null) this.greet(scene);
   }
 
   /**
@@ -228,15 +233,19 @@ export class PetController {
     this.tick();
   }
 
+  setBirthday(birthday: Birthday | null): void {
+    this.life.setBirthday(birthday);
+  }
+
   /**
    * Aviso do próprio app (não vem do Claude Code): aparece no balão mesmo desligado ou em "Não perturbe".
    * Só os erros vão para o leitor de tela, e não em "Não perturbe".
    */
   notice(message: string, { error }: { error: boolean }): void {
     this.hover.dismiss();
-    this.replyUntil = null;
-    this.bubble.show(message, { sticky: error, announce: error && !this.prefs.naoPerturbe });
+    this.say(message, { sticky: error, announce: error && !this.prefs.naoPerturbe });
     this.notified = { error };
+    if (!error) this.replyUntil = this.now() + REPLY_BUBBLE_MS;
   }
 
   /** "Ver todas as animações": cada animação do catálogo por ~2 s, com o nome no balão. */
@@ -244,12 +253,19 @@ export class PetController {
     this.stopTour();
     this.hover.dismiss();
     this.life.interrupt();
-    this.replyUntil = null;
     this.showCatalogStep(this.tour.start());
   }
 
   private applyMachine(output: Output | null): void {
     if (output !== null) this.present(output, introFor(output, this.prefs), bubbleFor(output, this.prefs));
+  }
+
+  /** O tempo passar (a comemoração acaba, ele adormece) não apaga o balão de uma festa nem um aviso do app. */
+  private passTime(output: Output | null): void {
+    if (output === null) return;
+    const bubble = bubbleFor(output, this.prefs);
+    const keeps = bubble.message === null && (this.life.scene !== null || this.notified !== null);
+    this.present(output, introFor(output, this.prefs), keeps ? null : bubble);
   }
 
   /** Mostra o estado atual da máquina, sem intro (voltar de uma demonstração, partida). */
@@ -259,14 +275,19 @@ export class PetController {
     this.showCompany();
   }
 
-  /** O que fica ao lado do mascote: os ajudantes e a bandeirinha. No "Não perturbe" eles não se mexem para chegar nem sair. */
-  private showCompany(): void {
+  /**
+   * O que vai com o mascote: o enfeite (o do dia, se não for outro), os ajudantes e a bandeirinha.
+   * No "Não perturbe" os ajudantes e a bandeirinha não se mexem para chegar nem sair.
+   */
+  private showCompany(costume: Costume | null = costumeFor(this.date())): void {
     const animated = !this.prefs.naoPerturbe;
+    this.view.setCostume(costume);
     this.view.setHelpers(this.machine.helpers(), animated);
     this.view.setFlag(this.machine.hasFlag(), animated);
   }
 
-  private present(output: Output, intro: AnimName | null, bubble: BubblePlan): void {
+  /** `bubble` null: o balão fica como está. */
+  private present(output: Output, intro: AnimName | null, bubble: BubblePlan | null): void {
     this.shown = output;
     this.loop = this.loopFor(output);
     this.safely(() => {
@@ -282,19 +303,32 @@ export class PetController {
   }
 
   /** Com o cursor em cima dele, os detalhes acompanham a mudança; só um aviso toma o lugar deles. */
-  private speak({ state }: Output, bubble: BubblePlan): void {
+  private speak({ state }: Output, bubble: BubblePlan | null): void {
     if (this.hover.isOpen && !isUrgent(state)) {
       this.hover.update();
       return;
     }
     // Estes já dizem tudo: os detalhes não abrem em seguida por cima da leitura deles em voz alta.
     if (this.hover.isOpen || state === "lampada" || state === "desconectado") this.hover.dismiss();
-    this.showBubble(bubble);
+    if (bubble !== null) this.showBubble(bubble);
   }
 
   private loopFor(output: Output): AnimName {
     const { gaze, dragging } = this;
-    return displayAnim(output, { gaze, dragging, scene: this.life.scene, night: isNight(this.date()) });
+    return displayAnim(output, { gaze, dragging, scene: this.life.scene });
+  }
+
+  /** O descanso dele agora; arrastado ou no "Não perturbe", nenhuma cena começa. */
+  private rest(): Rest {
+    return this.dragging || this.prefs.naoPerturbe ? null : restOf(this.shown);
+  }
+
+  /** O que ele diz no começo de uma festa. Não cobre um erro do app. */
+  private greet(scene: IdleScene): void {
+    const message = sceneMessage(scene, this.date());
+    if (message === null || !canSpeak(this.prefs) || this.notified?.error === true) return;
+    this.hover.dismiss();
+    this.say(message, { ...QUIET, ttlMs: SCENE_MS[scene] });
   }
 
   /** Troca só o loop (olhar, arrastar, cenas), sem mexer no balão nem cortar uma intro. */
@@ -306,16 +340,16 @@ export class PetController {
     this.safely(() => (this.dragging ? this.view.play(next) : this.view.setLoop(next)), next);
   }
 
-  /** Balão de trabalho fora do intervalo não aparece (e some o que estava na tela, menos a resposta a um clique). */
+  /** Balão de trabalho fora do intervalo não aparece (e some o que estava na tela, menos uma resposta ou um aviso). */
   private showBubble(plan: BubblePlan): void {
     const skipped = plan.throttled && plan.message !== null && !this.throttle.allow();
     if (skipped && this.replyUntil !== null) return;
-    this.replyUntil = null;
     this.say(skipped ? null : plan.message, plan);
   }
 
   private say(message: string | null, options: BubbleOptions): void {
     this.notified = null;
+    this.replyUntil = null;
     this.bubble.show(message, options);
   }
 
@@ -332,18 +366,19 @@ export class PetController {
     if (wasOpen) this.showLampOrNothing();
   }
 
-  /** O café ou o livro acaba na hora: aconteceu alguma coisa. */
+  /** O café, o livro ou a festa acaba na hora: aconteceu alguma coisa. */
   private endScene(): void {
     this.life.interrupt();
     this.refreshLoop();
   }
 
-  /** Um carinho: ele fecha os olhos e solta um coração. */
+  /** Um carinho: ele fecha os olhos e solta um coração, sem acordar se estiver dormindo. */
   private pet(): void {
-    if (this.tour.running || !enjoysPetting(this.shown.state)) return;
+    const anim = pettingAnim(this.shown.state);
+    if (this.tour.running || anim === null) return;
     this.endHover();
     this.endScene();
-    this.safely(() => this.view.playIntro("carinho", this.loop), "carinho");
+    this.safely(() => this.view.playIntro(anim, this.loop), anim);
   }
 
   private async countTask(task: ReadyTask): Promise<void> {
@@ -374,11 +409,11 @@ export class PetController {
     this.replyUntil = this.now() + REPLY_BUBBLE_MS;
   }
 
-  /** Acabou o tempo da resposta: se ela cobriu o pedido de outra conversa, ele volta ao balão. */
+  /** Acabou o tempo da resposta ou do aviso: se cobriu um pedido, ele volta ao balão. */
   private endReply(): void {
     if (this.replyUntil === null || this.now() < this.replyUntil) return;
     this.replyUntil = null;
-    if (this.shown.state === "lampada") this.showBubble(bubbleFor(this.shown, this.prefs));
+    if (this.shown.state === "lampada") this.showLampOrNothing();
   }
 
   private acknowledgeLamp(): void {
@@ -424,22 +459,22 @@ export class PetController {
     }
   }
 
-  private showCatalogStep(anim: AnimName): void {
+  private showCatalogStep({ anim, label, ms, costume }: CatalogStep): void {
     this.safely(() => this.view.play(anim), anim);
-    this.say(ANIM_LABELS[anim], QUIET);
+    this.say(label, { ...QUIET, ttlMs: ms });
+    this.showCompany(costume);
     // A etapa é curta: na demonstração eles já surgem trabalhando.
     if (anim === "ajudantes" && this.machine.helpers().length === 0) this.view.setHelpers(DEMO_HELPERS, false);
-    else this.showCompany();
     // O confete da demonstração é o de uma tarefa longa.
     if (anim === "feliz") this.view.setFlag(true, true);
-    this.tourTimer = this.scheduler.setTimeout(() => this.advanceCatalog(), CATALOG_STEP_MS);
+    this.tourTimer = this.scheduler.setTimeout(() => this.advanceCatalog(), ms);
   }
 
   private advanceCatalog(): void {
     this.tourTimer = null;
-    const anim = this.tour.next();
-    if (anim === null) this.restore();
-    else this.showCatalogStep(anim);
+    const step = this.tour.next();
+    if (step === null) this.restore();
+    else this.showCatalogStep(step);
   }
 
   /** Encerra o passeio. true se havia um. */

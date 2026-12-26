@@ -26,6 +26,7 @@ interface Log {
   notices: { message: string; error: boolean }[];
   prefs: { balao: boolean; naoPerturbe: boolean }[];
   sleep: number[];
+  birthdays: Settings["aniversario"][];
 }
 
 let log: Log;
@@ -36,7 +37,7 @@ let applier: SettingsApplier;
 const settings = (extra: Partial<Settings> = {}): Settings => ({ ...DEFAULT_SETTINGS, ...extra });
 
 beforeEach(() => {
-  log = { loaded: [], shown: [], alignments: [], sizes: [], notices: [], prefs: [], sleep: [] };
+  log = { loaded: [], shown: [], alignments: [], sizes: [], notices: [], prefs: [], sleep: [], birthdays: [] };
   failing = new Set();
   resizeFails = false;
   const target: SettingsTarget = {
@@ -54,6 +55,7 @@ beforeEach(() => {
   applier = new SettingsApplier(target, {
     setPrefs: (prefs) => log.prefs.push(prefs),
     setSleepMinutes: (minutes) => log.sleep.push(minutes),
+    setBirthday: (birthday) => log.birthdays.push(birthday),
     notice: (message, { error }) => log.notices.push({ message, error }),
   });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -105,11 +107,12 @@ describe("SettingsApplier", () => {
 
   it("só balão, não perturbe ou minutos mudando: nada de redesenhar nem redimensionar", async () => {
     await applier.apply(settings());
-    await applier.apply(settings({ naoPerturbe: true, minutosParaDormir: 15 }));
+    await applier.apply(settings({ naoPerturbe: true, minutosParaDormir: 15, aniversario: { dia: 15, mes: 3 } }));
     expect(log.shown).toHaveLength(1);
     expect(log.sizes).toHaveLength(1);
     expect(log.prefs[1]).toEqual({ balao: true, naoPerturbe: true });
     expect(log.sleep).toEqual([5, 15]);
+    expect(log.birthdays).toEqual([null, { dia: 15, mes: 3 }]);
   });
 
   it("personagem ausente ou inválido volta para o Claude e avisa", async () => {

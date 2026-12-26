@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { BubbleOptions } from "./bubble";
-import { ANIM_LABELS, CATALOG_STEP_MS } from "./catalog";
+import { ANIM_LABELS, CATALOG, CATALOG_STEP_MS } from "./catalog";
+import type { Costume } from "./costume";
 import { type BubbleView, type PetActions, FOCUS_FAILED_MESSAGE, FOCUS_CLICK_COOLDOWN_MS, NOTHING_YET_MESSAGE, PetController, type PetView, FOCUS_FAILED_NOTE, REPLY_BUBBLE_MS } from "./controller";
 import { OFFLINE_BUBBLE_MS, SLEEPING_HINT, WORK_BUBBLE_GAP_MS, WORK_BUBBLE_MS } from "./presentation";
 import type { Scheduler } from "./sprite";
@@ -43,6 +44,8 @@ let clock: number;
 let calls: string[];
 /** O que foi pedido por último: as atividades dos ajudantes e se eles andam. */
 let helpers: { activities: string[]; animated: boolean };
+/** O último enfeite pedido. */
+let costume: Costume | null;
 /** O último pedido para a bandeirinha. */
 let flag: { up: boolean; animated: boolean };
 let bubbles: Shown[];
@@ -55,10 +58,11 @@ const view: PetView = {
   play: (anim) => calls.push(`play:${anim}`),
   setLoop: (anim) => calls.push(`loop:${anim}`),
   playIntro: (intro, then) => calls.push(`intro:${intro}>${then}`),
+  setCostume: (next) => (costume = next),
   setFlag: (up, animated) => (flag = { up, animated }),
   setHelpers: (list, animated) => (helpers = { activities: list.map(({ activity }) => activity), animated }),
 };
-/** Meio da tarde: nem café, nem touca. */
+/** Meio da tarde de um dia comum: nem café, nem enfeite. */
 const DAYTIME = new Date(2026, 11, 26, 15);
 const actions: PetActions = {
   focusWaitingWindow: (project) => focus(project),
@@ -166,6 +170,57 @@ describe("balão desligado e não perturbe", () => {
     expect(lastBubble()).toEqual({ message: "Porta 47823 em uso.", options: { sticky: true, announce: false } });
     pet.notice("Hooks reinstalados.", { error: false });
     expect(lastBubble()).toEqual({ message: "Hooks reinstalados.", options: { sticky: false, announce: false } });
+  });
+
+  it("um aviso cobre o pedido por um tempo, e o pedido volta sem ser lido de novo; um erro fica", () => {
+    pet.handleEvent(event("PermissionRequest", { toolName: "Bash" }));
+    const request = lastBubble()?.message;
+    pet.notice("Anotado!", { error: false });
+    clock += REPLY_BUBBLE_MS - 1;
+    pet.tick();
+    expect(lastBubble()?.message).toBe("Anotado!");
+    clock += 1;
+    pet.tick();
+    expect(lastBubble()).toEqual({ message: request, options: expect.objectContaining({ sticky: true, announce: false }) });
+    pet.notice("Porta em uso.", { error: true });
+    clock += 2 * REPLY_BUBBLE_MS;
+    pet.tick();
+    expect(lastBubble()?.message).toBe("Porta em uso.");
+  });
+
+  it.each([true, false])("adormecer não apaga um aviso (erro: %s)", (error) => {
+    clock += 5 * 60_000 - 2_000;
+    pet.tick();
+    pet.notice("Um aviso", { error });
+    clock += 3_000;
+    pet.tick();
+    expect(calls.at(-1)).toBe("play:dormindo");
+    expect(lastBubble()?.message).toBe("Um aviso");
+  });
+
+  it("o fim da comemoração também não apaga um aviso", () => {
+    pet.handleEvent(event("Stop"));
+    pet.notice("Um aviso", { error: true });
+    clock += 60_000;
+    pet.tick();
+    expect(calls.at(-1)).toMatch(/:ocioso$/);
+    expect(lastBubble()?.message).toBe("Um aviso");
+  });
+
+  it.each<[string, () => void, () => void]>([
+    ["um clique, no não perturbe", () => pet.setPrefs({ balao: true, naoPerturbe: true }), () => pet.click()],
+    ["o clique que apaga a lâmpada", () => pet.handleEvent(event("PermissionRequest", { toolName: "Bash" })), () => pet.click()],
+    ["a volta da ligação", () => pet.setConnection("Desligado"), () => pet.setConnection(null)],
+    ["um evento, com o balão desligado", () => pet.setPrefs({ balao: false, naoPerturbe: false }), () => pet.handleEvent(event("SessionStart"))],
+  ])("um erro fica até %s", (_, before, action) => {
+    focus.mockResolvedValue(true);
+    before();
+    pet.notice("Um erro", { error: true });
+    clock += 10_000;
+    pet.tick();
+    expect(lastBubble()?.message).toBe("Um erro");
+    action();
+    expect(lastBubble()?.message).not.toBe("Um erro");
   });
 
   it("avisos de erro vão para o leitor de tela fora do não perturbe", () => {
@@ -625,17 +680,18 @@ describe("tarefa longa pronta", () => {
 describe("Ver todas as animações", () => {
   const played = (): string[] => calls.filter((call) => call.startsWith("play:"));
 
-  it("toca cada animação do catálogo por 2 s, com o nome no balão, e volta ao estado atual", () => {
+  it("toca cada animação do catálogo e mostra cada enfeite, com o nome no balão, e volta ao estado atual", () => {
     pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
     calls.length = 0;
     bubbles.length = 0;
     pet.startCatalog();
-    for (let i = 1; i < ANIM_CATALOG.length; i++) scheduler.fire();
+    for (let i = 1; i < CATALOG.length; i++) scheduler.fire();
     clock += WORK_BUBBLE_GAP_MS;
-    expect(played()).toEqual(ANIM_CATALOG.map((anim) => `play:${anim}`));
-    expect(bubbles[0]?.message).toBe(ANIM_LABELS.ocioso);
-    expect(bubbles[ANIM_CATALOG.length - 1]?.message).toBe(ANIM_LABELS.desconectado);
+    expect(played()).toEqual(CATALOG.map(({ anim }) => `play:${anim}`));
+    expect(bubbles.map(({ message }) => message)).toEqual(CATALOG.map(({ label }) => label));
+    expect(costume).toBe("chapeu");
     scheduler.fire();
+    expect(costume).toBeNull();
     expect(calls[calls.length - 1]).toBe("play:martelando");
     expect(lastBubble()?.message).toBe("Rodando um comando");
     expect(scheduler.count).toBe(0);

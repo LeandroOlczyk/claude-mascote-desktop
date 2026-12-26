@@ -42,9 +42,11 @@ O menu **Cor** troca três tons exatos da arte pelos da cor escolhida: `#D97757`
 
 ## Exportar do Aseprite
 
-`File > Export Sprite Sheet`, aba Layout: *Sheet Type* qualquer; aba Output: marque **JSON Data** com formato **Array**, **Meta: Tags** e salve como `sheet.json`; o PNG deve se chamar `sheet.png` (o nome em `meta.image` é ignorado). Cada animação é uma tag, e a `duration` de cada quadro (em ms) vale. Quadros parados com duração longa (500 a 1500 ms) gastam menos CPU. Tags com 4 a 8 quadros ficam bem.
+`File > Export Sprite Sheet`, aba Layout: *Sheet Type* qualquer; aba Output: marque **JSON Data** com formato **Array**, **Meta: Tags** (e **Meta: Slices**, se fizer o da cabeça, abaixo) e salve como `sheet.json`; o PNG deve se chamar `sheet.png` (o nome em `meta.image` é ignorado). Cada animação é uma tag, e a `duration` de cada quadro (em ms) vale. Quadros parados com duração longa (500 a 1500 ms) gastam menos CPU. Tags com 4 a 8 quadros ficam bem.
 
 Na aba Sprite/Borders, deixe **desmarcados** *Trim Sprite*, *Trim Cels*, *Border Padding*, *Spacing* e *Inner Padding*: o mascote usa o retângulo `frame` de cada quadro como está, e com o corte automático os quadros ficariam desalinhados.
+
+**A cabeça em cada quadro (opcional):** crie um *slice* chamado `cabeca`, de 1×1, no meio do topo da cabeça, e ajuste-o nos quadros em que ela se mexe. O gorro de Natal, o chapéu de festa e a touca o acompanham. Sem ele, os enfeites ficam parados no ponto `cabeca` do skin.json (10 px mais baixo quando ele dorme).
 
 Limites para o app aceitar a skin: quadro de até 256×256, imagem de até 4096×4096, `duration` de pelo menos 16 ms e `fps` de 1 a 60.
 
@@ -65,20 +67,25 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 | pendurado | enquanto o usuário arrasta o mascote | susto |
 | pulo | clique no corpo | feliz |
 | carinho | cursor indo e voltando em cima dele | sorrir |
-| cafe, lendo | de vez em quando, parado (café só de manhã) | ocioso |
-| dormindo_noite | dormindo entre 22 h e 6 h | dormindo |
+| carinho_dormindo | o mesmo, com ele dormindo | dormindo |
+| cafe, lendo, plantinha, fones, borboleta | de vez em quando, parado (café só de manhã) | ocioso |
+| aniversario, meia_noite | no aniversário escolhido no menu; na virada do ano | ocioso |
 | desconectado | sem ligação com o Claude Code (na skin `claude`, corpo cinza e murcho) | ocioso |
 
 ## Objetos (`skins/_comum`)
 
-Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem, exclamação, tomada, coração, caneca, livro e touca são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa, papéis e caneca, na `mao`; o notebook do terminal e do editor e o livro são posicionados pela `mao`, mas ficam à frente do corpo.
+Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem, exclamação, tomada, coração, caneca e livro são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa, papéis e caneca, na `mao`; o notebook do terminal e do editor e o livro são posicionados pela `mao`, mas ficam à frente do corpo.
 
-A touca e a caneca acompanham os quadros de `dormindo` (4) e de `cafe` (6) da skin `claude`: a touca pousa uns 10 px abaixo da `cabeca`, porque o corpo dela se achata para dormir. Se o seu personagem dorme em outra pose, confira em **Ver todas as animações**.
+A caneca acompanha os 6 quadros de `cafe` da skin `claude`. As cenas (`carinho_dormindo`, `plantinha`, `fones`, `borboleta`, `aniversario` e `meia_noite`) têm um objeto do tamanho do quadro do corpo, que anda junto com ele quadro a quadro: ele só aparece se a sua skin tiver a animação, e então ela deve ter os mesmos quadros e durações da `claude`.
 
-- `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 1 a 6 quadros (as dos ajudantes, até 9) de no máximo 24×24 (cada objeto pode ter o seu tamanho).
+- `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 1 a 6 quadros (as dos ajudantes, até 9) de no máximo 24×24 (cada objeto pode ter o seu tamanho). Os das cenas são maiores.
 - `_comum/objetos.json`: `{ "<animação lógica>": [ { "tag": "terminal", "ponto": "mao", "deslocamento": [dx, dy] } ] }`, com `ponto` igual a `"cabeca"` ou `"mao"`.
 - `"abertura": "<tag>"` (opcional): quadros, do mesmo tamanho do objeto, que tocam quando ele entra em cena e, ao contrário, quando sai. É como o notebook abre e fecha; objetos com a mesma abertura trocam entre si sem fechar.
 - Convenção: a âncora do objeto é o **centro da base do quadro do objeto** (`x = largura / 2`, `y = altura`). Ela fica em `ponto + deslocamento`, em pixels da skin antes da escala, relativos ao canto superior esquerdo do quadro do corpo. Mantenha os objetos dentro do quadro do corpo.
+
+### Enfeites
+
+Gorro de Natal (1º a 25 de dezembro), chapéu de festa (31 de dezembro e 1º de janeiro) e touca (dormindo, das 22 h às 6 h) são as tags `gorro`, `chapeu` e `touca` de `_comum/sheet.png`, com um quadro cada, fora do `objetos.json`. Ficam entre o corpo e os objetos, e saem quando já há algo na cabeça (lâmpada, antena, nuvem, exclamação, tomada, fones e borboleta).
 
 ### Ajudantes
 
@@ -92,4 +99,4 @@ Também é igual em todas as skins e fica em `_comum/sheet.png`, fora do `objeto
 
 1. Depois de copiar a pasta, **feche o ClaudePet (bandeja > Sair) e abra de novo**: a lista de personagens do menu é montada quando o app abre.
 2. Escolha o personagem em bandeja > **Personagem**. Se algo estiver errado na skin, o mascote volta para o Claude e o balão diz o motivo (ex.: falta a tag de `ocioso`). Rodando em desenvolvimento (`npm run tauri dev`), o detalhe completo aparece no console.
-3. Menu da bandeja > **Ver todas as animações**: toca cada animação por cerca de 2 s, com o nome no balão (clique no mascote para parar). Confira os objetos nos pontos `cabeca` e `mao`, o 2×, o 3× e o 4×.
+3. Menu da bandeja > **Ver todas as animações**: toca cada animação por cerca de 2 s (as cenas, até o fim) e mostra os enfeites, com o nome no balão (clique no mascote para parar). Confira os objetos nos pontos `cabeca` e `mao`, o 2×, o 3× e o 4×.

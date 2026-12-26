@@ -1,4 +1,4 @@
-// Aplica as configurações na hora: personagem, cor, escala, canto, tempo para dormir, balão e "Não perturbe".
+// Aplica as configurações na hora: personagem, cor, escala, canto, tempo para dormir, balão, "Não perturbe" e aniversário.
 // Fala com o resto por portas, então roda nos testes sem DOM nem Tauri.
 
 import { type Settings, DEFAULT_SKIN } from "./contracts";
@@ -36,7 +36,7 @@ const sameAlignment = (a: Alignment, b: Alignment): boolean =>
 const sameSize = (a: ContentSize | undefined, b: ContentSize): boolean =>
   a !== undefined && a.width === b.width && a.height === b.height;
 
-type Notifier = Pick<PetController, "setPrefs" | "setSleepMinutes" | "notice">;
+type Notifier = Pick<PetController, "setPrefs" | "setSleepMinutes" | "setBirthday" | "notice">;
 
 export class SettingsApplier {
   private skin: LoadedSkin | null = null;
@@ -62,6 +62,7 @@ export class SettingsApplier {
   }
 
   private async applyNow(settings: Settings): Promise<void> {
+    this.pet.setBirthday(settings.aniversario);
     this.pet.setPrefs({ balao: settings.balao, naoPerturbe: settings.naoPerturbe });
     this.pet.setSleepMinutes(settings.minutosParaDormir);
     if (this.skin === null || settings.personagem !== this.skinName) {

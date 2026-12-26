@@ -31,8 +31,17 @@ describe("parseSettings", () => {
     expect(parseSettings(semCanto).canto).toBeNull();
   });
 
+  it("aniversário: a data ou nada", () => {
+    const aniversario = { dia: 29, mes: 2 };
+    expect(parseSettings({ ...DEFAULT_SETTINGS, aniversario }).aniversario).toEqual(aniversario);
+    expect(parseSettings({ ...DEFAULT_SETTINGS, aniversario: null }).aniversario).toBeNull();
+  });
+
   it.each([
     ["não é objeto", "x", /configurações/],
+    ["aniversário em texto", { ...DEFAULT_SETTINGS, aniversario: "15/03" }, /aniversario/],
+    ["aniversário no mês 13", { ...DEFAULT_SETTINGS, aniversario: { dia: 1, mes: 13 } }, /mes/],
+    ["aniversário no dia 0", { ...DEFAULT_SETTINGS, aniversario: { dia: 0, mes: 1 } }, /dia/],
     ["personagem com caminho", { ...DEFAULT_SETTINGS, personagem: "../claude" }, /personagem/],
     ["personagem vazio", { ...DEFAULT_SETTINGS, personagem: "" }, /personagem/],
     ["cor desconhecida", { ...DEFAULT_SETTINGS, cor: "dourado" }, /cor/],

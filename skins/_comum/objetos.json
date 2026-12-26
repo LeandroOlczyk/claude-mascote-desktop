@@ -114,24 +114,6 @@
       ]
     }
   ],
-  "dormindo_noite": [
-    {
-      "tag": "touca",
-      "ponto": "cabeca",
-      "deslocamento": [
-        -7,
-        14
-      ]
-    },
-    {
-      "tag": "zzz",
-      "ponto": "cabeca",
-      "deslocamento": [
-        12,
-        10
-      ]
-    }
-  ],
   "carinho": [
     {
       "tag": "coracao",
@@ -209,6 +191,66 @@
       "deslocamento": [
         0,
         2
+      ]
+    }
+  ],
+  "carinho_dormindo": [
+    {
+      "tag": "coracao_pequeno",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        22
+      ]
+    }
+  ],
+  "plantinha": [
+    {
+      "tag": "plantinha",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        22
+      ]
+    }
+  ],
+  "fones": [
+    {
+      "tag": "fones",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        22
+      ]
+    }
+  ],
+  "borboleta": [
+    {
+      "tag": "borboleta",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        22
+      ]
+    }
+  ],
+  "aniversario": [
+    {
+      "tag": "bolo",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        22
+      ]
+    }
+  ],
+  "meia_noite": [
+    {
+      "tag": "fogos",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        22
       ]
     }
   ]

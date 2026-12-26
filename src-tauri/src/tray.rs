@@ -15,6 +15,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::autostart::{self, RegistryRunEntry};
+use crate::birthday::{self, Birthday};
 use crate::color::BodyColor;
 use crate::config::{self, Change, Settings, SCALES};
 use crate::connection::{self, Connection};
@@ -38,12 +39,15 @@ const PREFIX_COLOR: &str = "cor:";
 const PREFIX_SCALE: &str = "escala:";
 const PREFIX_CORNER: &str = "canto:";
 const PREFIX_SLEEP: &str = "dormir:";
+const PREFIX_BIRTHDAY: &str = "aniversario:";
+/// O resto do id de "Nenhum" em "Meu aniversário".
+const NO_BIRTHDAY: &str = "nenhum";
 
 /// Evento com as preferências novas (depois do menu ou do arrasto).
 const SETTINGS_CHANGED: &str = "settings-changed";
 /// Evento `{ok, message}` que o frontend mostra como aviso no balão. Nasceu para "Reinstalar
-/// hooks" e é o único aviso da bandeja que o frontend escuta; a falha de "Iniciar com o Windows"
-/// usa o mesmo.
+/// hooks" e é o único aviso da bandeja que o frontend escuta; a falha de "Iniciar com o Windows" e
+/// a escolha do aniversário usam o mesmo.
 const NOTICE_EVENT: &str = "hooks-reinstalled";
 
 const TEXT_HIDE: &str = "Ocultar mascote";
@@ -59,6 +63,7 @@ pub enum MenuAction {
     Scale(u8),
     Corner(Corner),
     SleepMinutes(u8),
+    Birthday(Option<Birthday>),
     ToggleBubble,
     ToggleDoNotDisturb,
     ToggleAutostart,
@@ -77,6 +82,7 @@ impl MenuAction {
             MenuAction::Scale(scale) => Change::Scale(*scale),
             MenuAction::Corner(corner) => Change::Corner(*corner),
             MenuAction::SleepMinutes(minutes) => Change::SleepMinutes(*minutes),
+            MenuAction::Birthday(birthday) => Change::Birthday(*birthday),
             MenuAction::ToggleBubble => Change::Bubble(!current.balao),
             MenuAction::ToggleDoNotDisturb => Change::DoNotDisturb(!current.nao_perturbe),
             _ => return None,
@@ -110,6 +116,11 @@ pub fn parse_menu_id(id: &str) -> Option<MenuAction> {
                 number(value)
                     .and_then(config::valid_sleep_minutes)
                     .map(MenuAction::SleepMinutes)
+            } else if let Some(key) = id.strip_prefix(PREFIX_BIRTHDAY) {
+                match key {
+                    NO_BIRTHDAY => Some(MenuAction::Birthday(None)),
+                    _ => Birthday::from_key(key).map(|date| MenuAction::Birthday(Some(date))),
+                }
             } else {
                 None
             }
@@ -129,6 +140,22 @@ fn sleep_label(minutes: u8) -> String {
     match minutes {
         1 => "1 minuto".to_owned(),
         n => format!("{n} minutos"),
+    }
+}
+
+/// O item do menu diz a data escolhida: com um item por dia do ano, uma marca ficaria escondida.
+fn birthday_title(birthday: Option<Birthday>) -> String {
+    match birthday {
+        Some(date) => format!("Meu aniversário: {}", date.label()),
+        None => "Meu aniversário".to_owned(),
+    }
+}
+
+/// O balão depois da escolha: errar de dia num menu desse tamanho é fácil.
+fn birthday_notice(birthday: Option<Birthday>) -> String {
+    match birthday {
+        Some(date) => format!("Anotado! Seu aniversário é {}", date.label()),
+        None => "Pronto, sem data de aniversário".to_owned(),
     }
 }
 
@@ -166,6 +193,7 @@ pub struct TrayMenu {
     scales: Vec<(u8, CheckMenuItem<Wry>)>,
     corners: Vec<(Corner, CheckMenuItem<Wry>)>,
     sleep: Vec<(u8, CheckMenuItem<Wry>)>,
+    birthday: Submenu<Wry>,
     bubble: CheckMenuItem<Wry>,
     do_not_disturb: CheckMenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
@@ -186,6 +214,38 @@ fn submenu<T>(
         .map(|(_, item)| item as &dyn IsMenuItem<Wry>)
         .collect();
     Submenu::with_items(app, text, true, &refs)
+}
+
+/// "Meu aniversário": um submenu por mês, com os dias dele.
+fn birthday_menu(app: &AppHandle) -> tauri::Result<Submenu<Wry>> {
+    let item = |key: &str, text: &str| {
+        MenuItem::with_id(
+            app,
+            format!("{PREFIX_BIRTHDAY}{key}"),
+            text,
+            true,
+            None::<&str>,
+        )
+    };
+    let menu = Submenu::with_items(
+        app,
+        birthday_title(None),
+        true,
+        &[
+            &item(NO_BIRTHDAY, "Nenhum")?,
+            &PredefinedMenuItem::separator(app)?,
+        ],
+    )?;
+    for (month, name) in (1..).zip(birthday::MONTHS) {
+        let days = Submenu::new(app, name, true)?;
+        for day in 1..=birthday::days_in(month) {
+            if let Some(date) = Birthday::new(day.into(), month.into()) {
+                days.append(&item(&date.key(), &day.to_string())?)?;
+            }
+        }
+        menu.append(&days)?;
+    }
+    Ok(menu)
 }
 
 impl TrayMenu {
@@ -225,6 +285,7 @@ impl TrayMenu {
                 check_item(app, format!("{PREFIX_SLEEP}{n}"), &sleep_label(n)).map(|i| (n, i))
             })
             .collect::<tauri::Result<Vec<_>>>()?;
+        let birthday = birthday_menu(app)?;
         let bubble = check_item(app, ID_BUBBLE.to_owned(), "Balão de fala")?;
         let do_not_disturb = check_item(app, ID_DND.to_owned(), "Não perturbe")?;
         let autostart = check_item(app, ID_AUTOSTART.to_owned(), "Iniciar com o Windows")?;
@@ -244,6 +305,7 @@ impl TrayMenu {
                 &submenu(app, "Tamanho", &scales)?,
                 &submenu(app, "Canto", &corners)?,
                 &submenu(app, "Minutos até dormir", &sleep)?,
+                &birthday,
                 &bubble,
                 &do_not_disturb,
                 &autostart,
@@ -274,6 +336,7 @@ impl TrayMenu {
             scales,
             corners,
             sleep,
+            birthday,
             bubble,
             do_not_disturb,
             autostart,
@@ -298,6 +361,8 @@ impl TrayMenu {
         for (minutes, item) in &self.sleep {
             item.set_checked(*minutes == settings.minutos_para_dormir)?;
         }
+        self.birthday
+            .set_text(birthday_title(settings.aniversario))?;
         self.bubble.set_checked(settings.balao)?;
         self.do_not_disturb.set_checked(settings.nao_perturbe)?;
         self.visibility
@@ -460,6 +525,10 @@ fn apply_setting(app: &AppHandle, action: &MenuAction) {
     sync_checks(app, &settings);
     if let Change::Corner(corner) = change {
         reposition_to(app, corner);
+    }
+    // Antes da mudança: se a data for hoje, a festa espera o aviso sair do balão.
+    if let Change::Birthday(birthday) = change {
+        notify(app, true, birthday_notice(birthday));
     }
     emit_settings_changed(app, &settings);
 }
@@ -634,6 +703,17 @@ mod tests {
             Some(MenuAction::SleepMinutes(30))
         );
         assert_eq!(parse_menu_id("dormir:0"), None);
+        assert_eq!(
+            parse_menu_id("aniversario:29-2"),
+            Some(MenuAction::Birthday(Birthday::new(29, 2)))
+        );
+        assert_eq!(
+            parse_menu_id("aniversario:nenhum"),
+            Some(MenuAction::Birthday(None))
+        );
+        for invalid in ["aniversario:", "aniversario:31-2", "aniversario:hoje"] {
+            assert_eq!(parse_menu_id(invalid), None, "{invalid}");
+        }
     }
 
     #[test]
@@ -684,6 +764,22 @@ mod tests {
         ] {
             assert_eq!(action.change(&settings), None);
         }
+    }
+
+    #[test]
+    fn aniversario_aparece_no_menu_e_no_balao() {
+        let date = Birthday::new(1, 3);
+        assert_eq!(birthday_title(None), "Meu aniversário");
+        assert_eq!(birthday_title(date), "Meu aniversário: 1º de março");
+        assert_eq!(
+            birthday_notice(date),
+            "Anotado! Seu aniversário é 1º de março"
+        );
+        assert_eq!(birthday_notice(None), "Pronto, sem data de aniversário");
+        assert_eq!(
+            MenuAction::Birthday(date).change(&Settings::default()),
+            Some(Change::Birthday(date))
+        );
     }
 
     #[test]

@@ -30,7 +30,7 @@ const objectNames = new Map<string, string>(
   [...parsed.common.animations].flatMap(([tag, frames]) => frames.map((f, i) => [`${f.x},${f.y}`, `${tag}:${i}`] as const)),
 );
 
-type Drawn = { source: { name: string; color?: string }; at: string };
+type Drawn = { source: { name: string; color?: string }; at: string; to: string };
 let drawn: Drawn[];
 let sprite: Sprite;
 let paintedCanvases: number;
@@ -45,10 +45,10 @@ const objects = (): string[] =>
 const context = (canvas: { name: string }) => ({
   canvas,
   clearRect: () => (drawn = []),
-  drawImage: (source: Drawn["source"], x: number, y: number) => {
+  drawImage: (source: Drawn["source"], x: number, y: number, _w?: number, _h?: number, toX?: number, toY?: number) => {
     // Copiar uma imagem para um canvas novo (pintar, montar a máscara): o canvas passa a ser ela.
     if (canvas.name === "novo") canvas.name = source.name;
-    else drawn.push({ source, at: `${x},${y}` });
+    else drawn.push({ source, at: `${x},${y}`, to: `${toX},${toY}` });
   },
   getImageData: () => ({ data: new Uint8ClampedArray([0xd9, 0x77, 0x57, 255]), width: 1, height: 1 }),
   putImageData: ({ data }: { data: Uint8ClampedArray }) => {
@@ -148,15 +148,6 @@ describe("notebook abrindo e fechando", () => {
     expect(objects()).toEqual(["lampada_acendendo"]);
   });
 
-  it("a touca entra e sai sem recomeçar o sono", () => {
-    sprite.play("dormindo");
-    pass(1_000);
-    const second = drawn.find(({ source }) => source.name === "corpo")?.at;
-    sprite.setLoop("dormindo_noite");
-    expect(objects()).toEqual(["touca", "zzz"]);
-    expect(drawn.find(({ source }) => source.name === "corpo")?.at).toBe(second);
-  });
-
   it("no arrasto e com movimento reduzido a troca é direta", () => {
     sprite.play("trabalhando");
     pass(1_000);
@@ -202,6 +193,78 @@ describe("notebook abrindo e fechando", () => {
       pass(1_000);
       expect(vi.getTimerCount(), anim).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe("enfeites", () => {
+  /** Onde o objeto foi desenhado, no quadro do corpo. */
+  const place = (tag: string): number[] | undefined => {
+    const to = drawn.find(({ source, at }) => source.name === "objetos" && objectNames.get(at)?.startsWith(tag))?.to;
+    return to?.split(",").map((value, i) => Number(value) - (layout.body[i] ?? 0));
+  };
+
+  it("a touca entra e sai sem recomeçar o sono, e desce e sobe com a respiração", () => {
+    sprite.play("dormindo");
+    pass(1_000);
+    const second = drawn.find(({ source }) => source.name === "corpo")?.at;
+    sprite.setCostume("touca");
+    expect(objects()).toEqual(["touca", "zzz"]);
+    expect(drawn.find(({ source }) => source.name === "corpo")?.at).toBe(second);
+    expect(place("touca")).toEqual([7, 26]);
+    pass(800);
+    expect(place("touca")).toEqual([7, 25]);
+    sprite.setCostume(null);
+    expect(objects()).toEqual(["zzz"]);
+  });
+
+  it("o gorro acompanha a cabeça, fica atrás dos outros objetos e sai para a lâmpada", () => {
+    sprite.setCostume("gorro");
+    expect(objects()).toEqual(["gorro"]);
+    expect(place("gorro")).toEqual([8, 16]);
+    pass(1_400); // ele se abaixa 1 px ao respirar
+    expect(place("gorro")).toEqual([8, 17]);
+    sprite.play("feliz");
+    expect(objects()).toEqual(["gorro", "confete"]);
+    sprite.play("alerta");
+    expect(objects()).toEqual(["lampada"]);
+    sprite.play("ocioso");
+    expect(objects()).toEqual(["gorro"]);
+  });
+
+  it("carinho dormindo: o mesmo enfeite, um coração no lugar do Zzz, e volta a dormir", () => {
+    sprite.setCostume("touca");
+    sprite.play("dormindo");
+    sprite.playIntro("carinho_dormindo", "dormindo");
+    expect(objects()).toEqual(["touca", "coracao_pequeno"]);
+    pass(3_100);
+    expect(objects()).toEqual(["touca", "zzz"]);
+  });
+
+  it("numa skin que não diz onde está a cabeça, fica parado no ponto dela, mais baixo ao dormir", () => {
+    const animations = new Map([...skin.animations].map(([tag, frames]) => [tag, frames.map(({ head: _head, ...frame }) => frame)]));
+    sprite.setSkin({ ...skin, animations }, layout, 3, "terracota");
+    sprite.setCostume("gorro");
+    pass(1_400);
+    expect(place("gorro")).toEqual([8, 16]);
+    sprite.play("dormindo");
+    expect(place("gorro")).toEqual([8, 26]);
+  });
+
+  it("numa skin sem a cena, fica só o corpo (e o chapéu das festas)", () => {
+    const tags = new Map([...skin.config.tags].filter(([anim]) => anim !== "borboleta" && anim !== "aniversario"));
+    sprite.setSkin({ ...skin, config: { ...skin.config, tags } }, layout, 3, "terracota");
+    sprite.play("borboleta");
+    expect(objects()).toEqual([]);
+    sprite.play("aniversario");
+    expect(objects()).toEqual(["chapeu"]);
+    sprite.play("plantinha");
+    expect(objects()).toEqual(["plantinha"]);
+  });
+
+  it("sem os objetos compartilhados não há enfeite", () => {
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota");
+    sprite.setCostume("gorro");
+    expect(objects()).toEqual([]);
   });
 });
 

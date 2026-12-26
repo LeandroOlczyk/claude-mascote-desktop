@@ -1,5 +1,6 @@
 // Formatos que o Rust envia (configurações e eventos). Tudo que chega é validado antes de usar.
 
+import type { Birthday } from "./calendar";
 import { asNumber, asRecord, asText, isRecord } from "./json";
 import { BODY_COLORS, type BodyColor, ORIGINAL_COLOR } from "./palette";
 
@@ -15,6 +16,8 @@ export interface Settings {
   minutosParaDormir: number;
   balao: boolean;
   naoPerturbe: boolean;
+  /** O aniversário do dono; null: não escolhido. */
+  aniversario: Birthday | null;
 }
 
 export const DEFAULT_SKIN = "claude";
@@ -27,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   minutosParaDormir: 5,
   balao: true,
   naoPerturbe: false,
+  aniversario: null,
 };
 
 const SKIN_NAME = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -57,6 +61,14 @@ function asBodyColor(value: unknown): BodyColor {
   return color;
 }
 
+/** O Rust já recusa os dias que não existem. */
+function asBirthday(value: unknown): Birthday | null {
+  if (value === null || value === undefined) return null;
+  const where = "configurações > aniversario";
+  const { dia, mes } = asRecord(value, where);
+  return { dia: asIntegerBetween(dia, `${where} > dia`, 1, 31), mes: asIntegerBetween(mes, `${where} > mes`, 1, 12) };
+}
+
 /** Valida o retorno de `get_settings` e o evento `settings-changed`. */
 export function parseSettings(raw: unknown): Settings {
   const root = asRecord(raw, "configurações");
@@ -70,6 +82,7 @@ export function parseSettings(raw: unknown): Settings {
     minutosParaDormir: asIntegerBetween(root.minutosParaDormir, "configurações > minutosParaDormir", 1, 30),
     balao: asBoolean(root.balao, "configurações > balao"),
     naoPerturbe: asBoolean(root.naoPerturbe, "configurações > naoPerturbe"),
+    aniversario: asBirthday(root.aniversario),
   };
 }
 

@@ -35,7 +35,6 @@
     "erro": "error",
     "susto": "startle",
     "dormindo": "sleep",
-    "dormindo_noite": "sleep",
     "espreguicar": "stretch",
     "cafe": "coffee",
     "lendo": "read",
@@ -43,6 +42,12 @@
     "pendurado": "dangle",
     "pulo": "jump",
     "carinho": "pet",
-    "desconectado": "offline"
+    "desconectado": "offline",
+    "carinho_dormindo": "sleep_pet",
+    "plantinha": "water",
+    "fones": "music",
+    "borboleta": "butterfly",
+    "aniversario": "birthday",
+    "meia_noite": "new_year"
   }
 }

@@ -1,6 +1,8 @@
 // As frases do balão. O que vem do Claude Code (comandos, nomes internos de ferramentas, buscas, endereços
 // e erros em inglês) nunca aparece: o único detalhe mostrado é o nome do arquivo ou da pasta do projeto.
 
+import type { IdleScene } from "./idleLife";
+
 /** O que o balão diz: a frase, com o projeto de quem fala em cima e uma linha pequena embaixo, quando houver. */
 export interface Speech {
   message: string | null;
@@ -123,6 +125,12 @@ export function readySpeech(project: string | null, tookMs: number, tokens: numb
     title: project ?? undefined,
     note: notes.length === 0 ? undefined : notes.join(". "),
   };
+}
+
+/** O que ele diz quando uma cena começa; null: nada. */
+export function sceneMessage(scene: IdleScene, date: Date): string | null {
+  if (scene === "aniversario") return "Feliz aniversário!";
+  return scene === "meia_noite" ? `Feliz ${date.getFullYear()}!` : null;
 }
 
 // Os detalhes de quem para o cursor em cima do mascote: o que ele faz e há quanto tempo.

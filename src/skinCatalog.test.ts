@@ -14,14 +14,13 @@ const config = parseSkin(JSON.parse(skinJson));
 const animations = parseSheet(JSON.parse(sheetJson));
 
 describe("skin claude no disco", () => {
-  it.each(ANIM_CATALOG)("%s resolve para a própria tag, com 4 a 8 quadros", (anim) => {
+  it.each(ANIM_CATALOG)("%s resolve para a própria tag, com 4 quadros ou mais", (anim) => {
     const own = config.tags.get(anim);
     expect(own, `skin.json não tem a animação "${anim}"`).toBeDefined();
     expect(resolveTag(config, anim)).toBe(own);
     const frames = animations.get(own ?? "");
     expect(frames, `sheet.json não tem a tag "${own}"`).toBeDefined();
     expect(frames?.length).toBeGreaterThanOrEqual(4);
-    expect(frames?.length).toBeLessThanOrEqual(8);
   });
 });
 

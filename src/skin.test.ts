@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { assembleSkin, assertFramesInside, parseSheet, parseSkin, parseSkinPayload, resolveTag } from "./skin";
+import { parseOverlayTable } from "./overlays";
+import { assembleSkin, assertFramesInside, objectsFor, parseSheet, parseSkin, parseSkinPayload, resolveTag } from "./skin";
 import type { AnimName } from "./stateMachine";
 
 const frame = (x: number, duration?: number) => ({
@@ -64,6 +65,56 @@ describe("parseSheet", () => {
     ["quadro sem retângulo", { frames: [{ duration: 10 }], meta }, /frame/],
   ])("rejeita JSON inválido: %s", (_nome, sheet, mensagem) => {
     expect(() => parseSheet(sheet)).toThrow(mensagem);
+  });
+});
+
+describe("a cabeça em cada quadro", () => {
+  const sheet = (slices: unknown) => ({
+    frames: [0, 1, 2, 3].map((i) => ({ frame: { x: i * 48, y: 0, w: 48, h: 48 }, duration: 100 })),
+    meta: { frameTags: [{ name: "a", from: 0, to: 3, direction: "reverse" }], slices },
+  });
+  const key = (frame: number, bounds: object) => ({ frame, bounds });
+  const heads = (slices: unknown) => parseSheet(sheet(slices)).get("a")?.map(({ head }) => head);
+
+  it("vem do slice \"cabeca\"; uma chave vale até a próxima, e o quadro a leva na ordem de reprodução", () => {
+    const keys = [key(1, { x: 24, y: 26, w: 1, h: 1 }), key(3, { x: 20, y: 30, w: 9, h: 4 })];
+    expect(heads([{ name: "outro", keys: [] }, { name: "cabeca", keys }])).toEqual([[24, 30], [24, 26], [24, 26], undefined]);
+  });
+
+  it("sem o slice, ninguém sabe dela", () => {
+    expect(heads(undefined)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(heads([{ name: "outro" }])).toEqual([undefined, undefined, undefined, undefined]);
+  });
+
+  it.each([
+    ["lista", {}, /slices/],
+    ["chaves", [{ name: "cabeca" }], /keys/],
+    ["retângulo", [{ name: "cabeca", keys: [{ frame: 0 }] }], /bounds/],
+    ["posição", [{ name: "cabeca", keys: [key(0, { x: "a", y: 0, w: 1 })] }], /bounds\.x/],
+    ["posição enorme", [{ name: "cabeca", keys: [key(0, { x: 0, y: 9_999, w: 1 })] }], /bounds\.y/],
+  ])("rejeita %s inválida", (_nome, slices, mensagem) => {
+    expect(() => parseSheet(sheet(slices))).toThrow(mensagem);
+  });
+});
+
+describe("objetos da animação", () => {
+  const table = parseOverlayTable({
+    cafe: [{ tag: "caneca", ponto: "mao", deslocamento: [0, 0] }],
+    borboleta: [{ tag: "borboleta", ponto: "cabeca", deslocamento: [0, 0] }],
+  });
+  const having = (...anims: string[]) => ({
+    config: parseSkin({ quadro: [48, 48], fps: 8, cabeca: [0, 0], mao: [0, 0], tags: Object.fromEntries(anims.map((anim) => [anim, "t"])) }),
+    common: { table, animations: new Map(), image: {} as HTMLImageElement },
+  });
+
+  it("os que acompanham o corpo quadro a quadro só aparecem na skin que tem a animação", () => {
+    expect(objectsFor(having("ocioso"), "borboleta")).toEqual([]);
+    expect(objectsFor(having("borboleta"), "borboleta").map(({ tag }) => tag)).toEqual(["borboleta"]);
+    expect(objectsFor(having("ocioso"), "cafe").map(({ tag }) => tag)).toEqual(["caneca"]);
+  });
+
+  it("sem o _comum não há nenhum", () => {
+    expect(objectsFor({ ...having("cafe"), common: null }, "cafe")).toEqual([]);
   });
 });
 
@@ -184,7 +235,12 @@ describe("resolveTag", () => {
     ["carinho", "t-feliz"],
     ["cafe", "t-ocioso"],
     ["lendo", "t-ocioso"],
-    ["dormindo_noite", "t-dorm"],
+    ["carinho_dormindo", "t-dorm"],
+    ["plantinha", "t-ocioso"],
+    ["fones", "t-ocioso"],
+    ["borboleta", "t-ocioso"],
+    ["aniversario", "t-ocioso"],
+    ["meia_noite", "t-ocioso"],
   ])("%s cai em %s", (anim, esperado) => {
     expect(resolveTag(skinWith(), anim)).toBe(esperado);
   });

@@ -3,7 +3,7 @@
 // As funções puras (parse*, resolveTag, assembleSkin) não tocam em rede nem DOM.
 
 import { asNumber, asPoint, asRecord, asText, isRecord, type Point } from "./json";
-import { type OverlayTable, parseOverlayTable } from "./overlays";
+import { type OverlayObject, type OverlayTable, parseOverlayTable } from "./overlays";
 import type { AnimName } from "./stateMachine";
 
 export type { Point };
@@ -34,9 +34,24 @@ const FALLBACK: Readonly<Partial<Record<AnimName, AnimName>>> = {
   carinho: "sorrir",
   cafe: "ocioso",
   lendo: "ocioso",
-  dormindo_noite: "dormindo",
   desconectado: "ocioso",
+  carinho_dormindo: "dormindo",
+  plantinha: "ocioso",
+  fones: "ocioso",
+  borboleta: "ocioso",
+  aniversario: "ocioso",
+  meia_noite: "ocioso",
 };
+
+/** O objeto destas acompanha o corpo quadro a quadro: sem a animação na skin, ele não faz sentido e não aparece. */
+const DRAWN_WITH_BODY: ReadonlySet<AnimName> = new Set([
+  "carinho_dormindo",
+  "plantinha",
+  "fones",
+  "borboleta",
+  "aniversario",
+  "meia_noite",
+]);
 
 export interface SkinConfig {
   nome: string;
@@ -55,6 +70,8 @@ export interface SheetFrame {
   h: number;
   /** Duração em ms; null quando o JSON não informa. */
   duration: number | null;
+  /** Onde está o topo da cabeça neste quadro, se o arquivo diz (slice "cabeca"). */
+  head?: Point;
 }
 
 export type Direction = "forward" | "reverse" | "pingpong";
@@ -143,6 +160,32 @@ function parseFrames(raw: unknown): SheetFrame[] {
   return items.map(parseFrame);
 }
 
+const HEAD_SLICE = "cabeca";
+
+/** Põe em cada quadro o ponto da cabeça: o slice "cabeca" do Aseprite, em que uma chave vale até a próxima. */
+function withHeads(frames: SheetFrame[], slices: unknown): SheetFrame[] {
+  if (slices === undefined) return frames;
+  if (!Array.isArray(slices)) throw new Error("sheet.json > meta.slices: esperava uma lista.");
+  const slice: unknown = slices.find((item: unknown) => isRecord(item) && item.name === HEAD_SLICE);
+  if (!isRecord(slice)) return frames;
+  const where = `sheet.json > meta.slices > ${HEAD_SLICE}`;
+  if (!Array.isArray(slice.keys)) throw new Error(`${where}.keys: esperava uma lista.`);
+  const heads = new Map(slice.keys.map((raw: unknown, index: number) => parseHead(raw, `${where}.keys[${index}]`)));
+  let head: Point | undefined;
+  return frames.map((frame, index) => {
+    head = heads.get(index) ?? head;
+    return head === undefined ? frame : { ...frame, head };
+  });
+}
+
+/** O quadro em que a chave começa a valer e o meio do topo dela. */
+function parseHead(raw: unknown, where: string): [number, Point] {
+  const key = asRecord(raw, where);
+  const bounds = asRecord(key.bounds, `${where}.bounds`);
+  const side = (name: "x" | "y" | "w"): number => asNumber(bounds[name], `${where}.bounds.${name}`, 0, MAX_FRAME_SIZE);
+  return [asNumber(key.frame, `${where}.frame`, 0), [side("x") + Math.floor(side("w") / 2), side("y")]];
+}
+
 function asDirection(value: unknown, where: string): Direction {
   if (value === "forward" || value === "reverse" || value === "pingpong") return value;
   throw new Error(`${where}: direção inválida. Use forward, reverse ou pingpong.`);
@@ -178,8 +221,8 @@ function parseTag(raw: unknown, index: number, frames: SheetFrame[]): [string, S
 /** tag do Aseprite → quadros na ordem de reprodução (direção já aplicada). */
 export function parseSheet(json: unknown): Map<string, SheetFrame[]> {
   const root = asRecord(json, "sheet.json");
-  const frames = parseFrames(root.frames);
   const meta = asRecord(root.meta, "sheet.json > meta");
+  const frames = withHeads(parseFrames(root.frames), meta.slices);
   if (!Array.isArray(meta.frameTags) || meta.frameTags.length === 0) {
     throw new Error("sheet.json > meta.frameTags: exporte do Aseprite com as tags de animação.");
   }
@@ -222,6 +265,12 @@ export function framesFor(skin: LoadedSkin, anim: AnimName): { tag: string; fram
   const frames = skin.animations.get(tag);
   if (frames === undefined) throw new Error(`A tag "${tag}" não existe no sheet.json.`);
   return { tag, frames };
+}
+
+/** Os objetos que a skin mostra na animação. */
+export function objectsFor({ config, common }: Pick<LoadedSkin, "config" | "common">, anim: AnimName): readonly OverlayObject[] {
+  if (DRAWN_WITH_BODY.has(anim) && !config.tags.has(anim)) return [];
+  return common?.table.get(anim) ?? [];
 }
 
 const PNG_DATA_URL_PREFIX = "data:image/png;base64,";
