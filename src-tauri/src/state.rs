@@ -153,6 +153,7 @@ impl WindowState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::BodyColor;
     use crate::window_pos::Corner;
     use tempfile::TempDir;
 
@@ -167,6 +168,19 @@ mod tests {
         assert_eq!(updated.canto, Some(Corner::TopLeft));
         assert_eq!(store.get(), updated);
         assert_eq!(config::load_settings(&path), updated);
+    }
+
+    #[test]
+    fn a_cor_escolhida_sobrevive_a_reabrir_o_app() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(&path, r#"{"porta":47900,"escala":2}"#).unwrap();
+
+        SettingsStore::load(Some(path.clone())).change(&Change::Color(BodyColor::Pink));
+
+        let reopened = SettingsStore::load(Some(path.clone())).get();
+        assert_eq!((reopened.cor, reopened.escala), (BodyColor::Pink, 2));
+        assert_eq!(config::saved_port(&path), Some(47900));
     }
 
     #[test]

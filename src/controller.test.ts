@@ -97,7 +97,7 @@ describe("eventos do Claude Code", () => {
 
   it("lâmpada: balão fixo e anunciado", () => {
     pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
-    expect(calls).toEqual(["play:alerta"]);
+    expect(calls).toEqual(["intro:acender>alerta"]);
     expect(lastBubble()?.options).toEqual(expect.objectContaining({ sticky: true, announce: true }));
   });
 
@@ -115,7 +115,7 @@ describe("balão desligado e não perturbe", () => {
     pet.setPrefs({ balao: false, naoPerturbe: false });
     bubbles.length = 0;
     pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
-    expect(calls).toEqual(["play:alerta"]);
+    expect(calls).toEqual(["intro:acender>alerta"]);
     expect(lastBubble()).toEqual({ message: null, options: expect.objectContaining({ sticky: false, announce: false }) });
   });
 
@@ -123,7 +123,7 @@ describe("balão desligado e não perturbe", () => {
     pet.setPrefs({ balao: true, naoPerturbe: true });
     bubbles.length = 0;
     pet.handleEvent(event("SessionStart"));
-    pet.handleEvent(event("PostToolUseFailure", { detail: "x" }));
+    for (let i = 0; i < 3; i++) pet.handleEvent(event("PostToolUseFailure", { detail: "x" }));
     pet.handleEvent(event("PermissionRequest", { toolName: "Bash" }));
     expect(calls.filter((call) => call.startsWith("intro"))).toEqual([]);
     expect(calls[calls.length - 1]).toBe("play:alerta");
@@ -224,15 +224,15 @@ describe("clique", () => {
     expect(lastBubble()?.message).toBeNull();
   });
 
-  it("com a lâmpada traz a janela do projeto e não pula nem mexe no balão", async () => {
+  it("com a lâmpada traz a janela do projeto, apaga a lâmpada e o balão, e não pula", async () => {
     pet.handleEvent(event("PermissionRequest", { toolName: "Bash", project: "meu-app" }));
     calls.length = 0;
     bubbles.length = 0;
     pet.click();
     await Promise.resolve();
     expect(focus).toHaveBeenCalledWith("meu-app");
-    expect(calls).toEqual([]);
-    expect(bubbles).toEqual([]);
+    expect(calls).toEqual(["play:ocioso"]);
+    expect(bubbles.map((shown) => shown.message)).toEqual([null]);
   });
 
   it("lâmpada sem projeto manda null", () => {
@@ -241,19 +241,31 @@ describe("clique", () => {
     expect(focus).toHaveBeenCalledWith(null);
   });
 
-  it("janela não encontrada: avisa o que fazer e mantém a lâmpada", async () => {
+  it("janela não encontrada: a lâmpada se apaga e um aviso passageiro diz o que fazer", async () => {
     focus.mockResolvedValue(false);
     pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
     pet.click();
-    await vi.waitFor(() => expect(bubbles.length).toBeGreaterThan(1));
+    await vi.waitFor(() => expect(lastBubble()?.message).not.toBeNull());
     expect(lastBubble()).toEqual({
       message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para rodar rm x`,
-      options: { sticky: true, announce: true },
+      options: { sticky: false, announce: true },
     });
-    expect(machine.current().state).toBe("lampada");
+    expect(machine.current().state).toBe("ocioso");
   });
 
-  it("duplo clique na lâmpada chama o Rust uma vez só e não mostra aviso falso", async () => {
+  it("janela não encontrada com outra sessão esperando: o balão fica, com o pedido dela", async () => {
+    focus.mockResolvedValue(false);
+    pet.handleEvent(event("PermissionRequest", { sessionId: "b", toolName: "Bash", detail: "rm b" }));
+    pet.handleEvent(event("PermissionRequest", { sessionId: "a", toolName: "Bash", detail: "rm a" }));
+    pet.click();
+    await vi.waitFor(() => expect(lastBubble()?.message).toContain(FOCUS_FAILED_MESSAGE));
+    expect(lastBubble()).toEqual({
+      message: `${FOCUS_FAILED_MESSAGE} Preciso da sua aprovação para rodar rm b`,
+      options: { sticky: true, announce: true },
+    });
+  });
+
+  it("duplo clique na lâmpada chama o Rust uma vez só e não vira pulo", async () => {
     pet.handleEvent(event("PermissionRequest", { toolName: "Bash", detail: "rm x" }));
     const before = bubbles.length;
     pet.click();
@@ -262,9 +274,10 @@ describe("clique", () => {
     await Promise.resolve();
     expect(focus).toHaveBeenCalledTimes(1);
     expect(bubbles.slice(before).some((b) => b.message?.includes(FOCUS_FAILED_MESSAGE))).toBe(false);
+    expect(calls.some((call) => call.includes("pulo"))).toBe(false);
     clock += LAMP_CLICK_COOLDOWN_MS;
     pet.click();
-    expect(focus).toHaveBeenCalledTimes(2);
+    expect(calls[calls.length - 1]).toBe("intro:pulo>ocioso");
   });
 
   it("falha ao chamar o Rust também avisa", async () => {
@@ -333,7 +346,7 @@ describe("olhar e arrastar", () => {
   it("evento durante o arrasto não tira o pendurado nem toca intro", () => {
     pet.setDragging(true);
     calls.length = 0;
-    pet.handleEvent(event("PostToolUseFailure"));
+    pet.handleEvent(event("Interrupt"));
     expect(calls).toEqual(["play:pendurado"]);
   });
 

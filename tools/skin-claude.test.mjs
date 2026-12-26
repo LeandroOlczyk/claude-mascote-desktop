@@ -22,7 +22,9 @@ const TAGS_ESPERADAS = {
   internet: 'work_web',
   ajudantes: 'helpers',
   organizando: 'compact',
+  acender: 'alert_on',
   alerta: 'alert',
+  sorrir: 'smile',
   feliz: 'happy',
   tropeco: 'stumble',
   erro: 'error',
@@ -110,10 +112,24 @@ describe('skins/_comum', () => {
     assert.equal(objetos.escrevendo[0].tag, 'editor');
   });
 
-  test('cada tag do sheet.json tem de 2 a 6 quadros de até 24×24 dentro da imagem', () => {
+  test('todo notebook abre com a mesma tag, de quadros do tamanho dele', () => {
+    for (const { tag, abertura } of Object.values(objetos).flat()) {
+      assert.equal(abertura, ['editor', 'terminal'].includes(tag) ? 'notebook_abrindo' : undefined, tag);
+      if (abertura === undefined) continue;
+      const [aberto, ...abrindo] = [tag, abertura].flatMap((nome) => quadrosDaTag(sheet, tagPorNome(sheet, nome)));
+      for (const { frame } of abrindo) assert.deepEqual([frame.w, frame.h], [aberto.frame.w, aberto.frame.h]);
+    }
+  });
+
+  test('a lâmpada do alerta fica acesa sem piscar (um quadro só)', () => {
+    assert.equal(objetos.alerta[0].tag, 'lampada');
+    assert.equal(quadrosDaTag(sheet, tagPorNome(sheet, 'lampada')).length, 1);
+  });
+
+  test('cada tag do sheet.json tem de 1 a 6 quadros de até 24×24 dentro da imagem', () => {
     for (const tag of sheet.meta.frameTags) {
       const quadros = quadrosDaTag(sheet, tag);
-      assert.ok(quadros.length >= 2 && quadros.length <= 6, `${tag.name}: ${quadros.length} quadros`);
+      assert.ok(quadros.length >= 1 && quadros.length <= 6, `${tag.name}: ${quadros.length} quadros`);
       for (const quadro of quadros) {
         assert.ok(quadro.frame.w <= MAXIMO_OBJETO && quadro.frame.h <= MAXIMO_OBJETO, `${tag.name}: quadro maior que 24×24`);
         assert.ok(Number.isInteger(quadro.duration) && quadro.duration > 0, `${tag.name}: duration em ms`);
@@ -133,11 +149,11 @@ describe('skins/_comum', () => {
     });
   }
 
-  test('os 11 objetos existem e todos são usados (nada sobrando em _comum)', () => {
-    const esperados = ['lampada', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'lupa', 'antena', 'papeis', 'exclamacao'];
+  test('os 13 objetos existem e todos são usados (nada sobrando em _comum)', () => {
+    const esperados = ['lampada', 'lampada_acendendo', 'zzz', 'confete', 'fumaca', 'nuvem', 'terminal', 'editor', 'notebook_abrindo', 'lupa', 'antena', 'papeis', 'exclamacao'];
     const nomes = sheet.meta.frameTags.map((t) => t.name);
     assert.deepEqual([...nomes].sort(), [...esperados].sort());
-    const usados = new Set(Object.values(objetos).flatMap((lista) => lista.map((o) => o.tag)));
+    const usados = new Set(Object.values(objetos).flatMap((lista) => lista.flatMap((o) => [o.tag, o.abertura ?? o.tag])));
     assert.deepEqual([...usados].sort(), [...esperados].sort());
   });
 });

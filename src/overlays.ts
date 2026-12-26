@@ -26,6 +26,8 @@ export interface OverlayObject {
   ponto: AnchorPoint;
   /** Deslocamento em relação ao ponto, em pixels da skin. */
   deslocamento: Point;
+  /** Tag que toca quando o objeto entra em cena e, ao contrário, quando sai (o notebook abrindo e fechando). */
+  abertura?: string;
 }
 
 /** animação lógica → objetos a desenhar. */
@@ -50,6 +52,7 @@ function parseObject(raw: unknown, where: string): OverlayObject {
     tag: asText(item.tag, `${where}.tag`),
     ponto: parseAnchor(item.ponto, `${where}.ponto`),
     deslocamento: asPoint(item.deslocamento, `${where}.deslocamento`, -MAX_OFFSET, MAX_OFFSET),
+    ...(item.abertura === undefined ? {} : { abertura: asText(item.abertura, `${where}.abertura`) }),
   };
 }
 

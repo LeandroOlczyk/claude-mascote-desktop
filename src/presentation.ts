@@ -72,7 +72,7 @@ export class BubbleThrottle {
   }
 }
 
-/** "Não perturbe" corta as intros automáticas (acenar, tropeço, susto, tchau). */
+/** "Não perturbe" corta as intros automáticas (acenar, acender, tropeço, susto, tchau). */
 export function introFor(output: Pick<Output, "intro">, prefs: Prefs): AnimName | null {
   return prefs.naoPerturbe ? null : output.intro;
 }

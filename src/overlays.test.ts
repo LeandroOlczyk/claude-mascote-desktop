@@ -18,6 +18,12 @@ describe("parseOverlayTable", () => {
     expect(table.get("martelando")?.[1]?.deslocamento).toEqual([-4, -6]);
   });
 
+  it("lê a tag de abertura, que é opcional", () => {
+    const table = parseOverlayTable({ trabalhando: [{ ...lamp, abertura: "abrindo" }], alerta: [lamp] });
+    expect(table.get("trabalhando")?.[0]?.abertura).toBe("abrindo");
+    expect(table.get("alerta")?.[0]).not.toHaveProperty("abertura");
+  });
+
   it("aceita deslocamento até ±256 e recusa além disso", () => {
     const at = (deslocamento: number[]) => ({ alerta: [{ ...lamp, deslocamento }] });
     expect(parseOverlayTable(at([MAX_OFFSET, -MAX_OFFSET])).get("alerta")?.[0]?.deslocamento).toEqual([256, -256]);
@@ -30,6 +36,7 @@ describe("parseOverlayTable", () => {
     ["lista inválida", { alerta: "lampada" }, /alerta.*lista/],
     ["ponto desconhecido", { alerta: [{ ...lamp, ponto: "pe" }] }, /ponto/],
     ["sem tag", { alerta: [{ ...lamp, tag: "" }] }, /tag/],
+    ["abertura vazia", { alerta: [{ ...lamp, abertura: "" }] }, /abertura/],
     ["deslocamento incompleto", { alerta: [{ ...lamp, deslocamento: [1] }] }, /deslocamento/],
     ["deslocamento em texto", { alerta: [{ ...lamp, deslocamento: ["a", 0] }] }, /deslocamento/],
   ])("rejeita: %s", (_nome, json, mensagem) => {

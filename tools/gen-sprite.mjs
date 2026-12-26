@@ -16,6 +16,7 @@ const TAMANHO_ICONE = 1024;
 
 // ---------- Paleta (fixa e curta) ----------
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+// CORPO e SOMBRA são trocados pela cor escolhida no menu (src/palette.ts): mudar aqui exige mudar lá.
 const CORPO = hex('#D97757');
 const SOMBRA = hex('#B5573A');
 const CONTORNO = hex('#3A1F14');
@@ -25,6 +26,7 @@ const AMARELO = hex('#F7D154');
 const CINZA = hex('#9AA0A6');
 const CINZA_CLARO = hex('#D2D6DA');
 const MARROM = hex('#8B5A2B');
+const TELA_APAGADA = hex('#2B3036');
 
 // ---------- Canvas RGBA ----------
 // O corpo (CHAO, ALTURA_CORPO) é o único que se inclina; nos objetos `inclinacao` fica em 0.
@@ -175,7 +177,8 @@ function desenharBichinho(c, pose) {
 
 // ---------- Animações do corpo (cada quadro: duração em ms e pose) ----------
 // Trabalho é discreto: quadros de 450 ms, corpo parado, só os braços e as pálpebras se mexem.
-// Quando o Claude precisa do dono (alerta), erro e susto, os quadros são curtos e o movimento é grande.
+// Quando o Claude precisa do dono (alerta), o corpo fica parado: quem chama é a lâmpada, acesa e sem piscar,
+// para não atrapalhar a leitura do pedido. Só erro e susto têm quadros curtos e movimento grande.
 const corpo = (duracao, pose = {}) => ({ duracao, desenhar: (c) => desenharBichinho(c, pose) });
 
 const BRACOS_NO_AR = { bracoE: 'cimaFora', bracoD: 'cimaFora' };
@@ -285,17 +288,23 @@ const ANIMACOES_CORPO = [
       corpo(110, { olhos: 'piscando', bracoE: 'meio' }),
     ],
   },
+  // Acender: olha para cima enquanto a lâmpada se acende, uma vez só.
+  {
+    tag: 'alert_on',
+    quadros: [250, 180, 180, 500].map((duracao) => corpo(duracao, { olhar: [0, -1] })),
+  },
   {
     tag: 'alert',
+    quadros: [corpo(2600), corpo(110, { olhos: 'piscando' }), corpo(3400), corpo(110, { olhos: 'piscando' })],
+  },
+  // Sorrir: o fim de uma resposta curta. Só os olhos sorriem, sem pulo nem confete.
+  {
+    tag: 'smile',
     quadros: [
-      corpo(100, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 2 }),
-      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -4, pernas: 'abertas' }),
-      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -6, pernas: 'curtas' }),
-      corpo(100, { ...ESPANTO, ...BRACOS_NO_AR, dy: -4, pernas: 'abertas' }),
-      corpo(110, { ...ESPANTO, ...BRACOS_DOBRADOS, achatar: 2 }),
-      corpo(130, { ...ESPANTO, bracoE: 'cima', bracoD: 'cimaFora' }),
-      corpo(130, { ...ESPANTO, bracoE: 'cimaFora', bracoD: 'cima' }),
-      corpo(130, { ...ESPANTO, bracoE: 'cima', bracoD: 'cimaFora', achatar: 1 }),
+      corpo(800, { olhos: 'feliz' }),
+      corpo(300, { olhos: 'feliz', achatar: 1 }),
+      corpo(800, { olhos: 'feliz' }),
+      corpo(300, { olhos: 'feliz', achatar: 1 }),
     ],
   },
   {
@@ -402,14 +411,15 @@ function linha(c, [x0, y0], [x1, y1], cor) {
   }
 }
 
-// Lâmpada 16×18, piscando forte: acesa com raios longos, apagada, acesa, apagada.
+// Lâmpada 16×18: `raios` é o comprimento dos raios de luz (null: apagada).
 // Os raios ficam fora do contorno para continuarem finos.
 const BULBO = [[6, 9], [5, 10], [4, 11], [4, 11], [4, 11], [4, 11], [5, 10], [6, 9]];
 const DIRECOES_RAIOS = [[0, -1], [-0.7, -0.7], [0.7, -0.7], [-1, 0], [1, 0]];
-const COMPRIMENTO_RAIOS = [3, 0, 4, 0];
+const RAIOS_ACENDENDO = [null, 0, 2, 3];
+const RAIOS_ACESA = 3;
 
-function desenharLampada(c, passo) {
-  const acesa = COMPRIMENTO_RAIOS[passo] > 0;
+function desenharLampada(c, raios) {
+  const acesa = raios !== null;
   BULBO.forEach(([x0, x1], i) => retangulo(c, x0, 6 + i, x1, 6 + i, acesa ? AMARELO : CINZA));
   pontos(c, [[5, 8], [5, 9], [6, 7]], BRANCO);
   retangulo(c, 6, 14, 9, 14, CINZA);
@@ -418,7 +428,7 @@ function desenharLampada(c, passo) {
   retangulo(c, 7, 17, 8, 17, CINZA);
   contornar(c);
   for (const [dx, dy] of DIRECOES_RAIOS) {
-    for (let r = 6; r < 6 + COMPRIMENTO_RAIOS[passo]; r++) pixel(c, Math.round(7.5 + dx * r), Math.round(9.5 + dy * r), AMARELO);
+    for (let r = 6; r < 6 + (raios ?? 0); r++) pixel(c, Math.round(7.5 + dx * r), Math.round(9.5 + dy * r), AMARELO);
   }
 }
 
@@ -478,16 +488,23 @@ function desenharNuvem(c, passo) {
 }
 
 // Notebook 24×13 de frente, com a tela virada para quem olha; `desenharTela` preenche a tela de 16×7 em (4, 2).
+// `altura` é quanto da tampa já subiu: TAMPA_ABERTA é o notebook aberto; menos que isso, abrindo.
 const TELA = { x: 4, y: 2, w: 16, h: 7 };
+const TAMPA_ABERTA = TELA.h + 2;
 
-function desenharNotebook(c, corDaTela, desenharTela) {
-  retangulo(c, 3, 1, 20, 9, CINZA);
-  retangulo(c, TELA.x, TELA.y, TELA.x + TELA.w - 1, TELA.y + TELA.h - 1, corDaTela);
+function desenharNotebook(c, corDaTela, desenharTela, altura = TAMPA_ABERTA) {
+  const topo = 10 - altura;
+  retangulo(c, 3, topo, 20, 9, CINZA);
+  if (altura > 2) retangulo(c, TELA.x, topo + 1, TELA.x + TELA.w - 1, TELA.y + TELA.h - 1, corDaTela);
   retangulo(c, 1, 10, 22, 11, BRANCO);
   retangulo(c, 1, 11, 22, 11, CINZA);
   desenharTela(c);
   contornar(c);
 }
+
+// Abertura: a tampa sobe com a tela ainda apagada. Ao fechar, o app toca os mesmos quadros ao contrário.
+const TAMPA_ABRINDO = [1, 5, TAMPA_ABERTA];
+const desenharNotebookAbrindo = (c, passo) => desenharNotebook(c, TELA_APAGADA, () => {}, TAMPA_ABRINDO[passo]);
 
 const linhaDaTela = (i) => TELA.y + 1 + i * 2;
 
@@ -573,13 +590,15 @@ function desenharExclamacao(c, passo) {
 }
 
 const OBJETOS = [
-  objeto('lampada', 16, 18, [130, 110, 130, 110], desenharLampada),
+  objeto('lampada', 16, 18, [1000], (c) => desenharLampada(c, RAIOS_ACESA)),
+  objeto('lampada_acendendo', 16, 18, [250, 180, 180, 500], (c, passo) => desenharLampada(c, RAIOS_ACENDENDO[passo])),
   objeto('zzz', 20, 20, [500, 500, 500, 500], desenharZs),
   objeto('confete', 24, 24, [150, 150, 150, 150], desenharConfete),
   objeto('fumaca', 24, 16, [500, 120, 150, 180, 300], desenharFumaca),
   objeto('nuvem', 24, 18, [200, 200, 200, 200], desenharNuvem),
   objeto('terminal', 24, 13, [450, 450, 450, 450, 450, 450], desenharTerminal),
   objeto('editor', 24, 13, [450, 450, 450, 450, 450, 450], desenharEditor),
+  objeto('notebook_abrindo', 24, 13, [120, 120, 120], desenharNotebookAbrindo),
   objeto('lupa', 20, 20, [450, 450, 450, 450], desenharLupa),
   objeto('antena', 16, 20, [450, 450, 450, 450], desenharAntena),
   objeto('papeis', 20, 16, [400, 400, 400, 700], desenharPapeis),
@@ -589,17 +608,19 @@ const OBJETOS = [
 // ---------- Onde cada objeto aparece ----------
 // O deslocamento leva a âncora (centro da base do quadro) para `ponto + deslocamento`.
 // O notebook fica em frente ao corpo, no chão, centrado: cobre a barriga e as pernas, nunca os olhos.
-const NOTEBOOK_DESLOCAMENTO = [-14, 13];
+// `abertura` é a tag que o app toca antes de o objeto aparecer e, ao contrário, quando ele sai de cena.
+const notebook = (tag) => ({ tag, ponto: 'mao', deslocamento: [-14, 13], abertura: 'notebook_abrindo' });
 const OBJETOS_POR_ANIMACAO = {
-  trabalhando: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
-  pensando: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
-  ajudantes: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
-  martelando: [{ tag: 'terminal', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
-  escrevendo: [{ tag: 'editor', ponto: 'mao', deslocamento: NOTEBOOK_DESLOCAMENTO }],
+  trabalhando: [notebook('editor')],
+  pensando: [notebook('editor')],
+  ajudantes: [notebook('editor')],
+  martelando: [notebook('terminal')],
+  escrevendo: [notebook('editor')],
   investigando: [{ tag: 'lupa', ponto: 'mao', deslocamento: [0, 0] }],
   internet: [{ tag: 'antena', ponto: 'cabeca', deslocamento: [0, 0] }],
   organizando: [{ tag: 'papeis', ponto: 'mao', deslocamento: [3, 3] }],
-  alerta: [{ tag: 'lampada', ponto: 'cabeca', deslocamento: [0, -7] }],
+  acender: [{ tag: 'lampada_acendendo', ponto: 'cabeca', deslocamento: [0, -2] }],
+  alerta: [{ tag: 'lampada', ponto: 'cabeca', deslocamento: [0, -2] }],
   dormindo: [{ tag: 'zzz', ponto: 'cabeca', deslocamento: [9, 10] }],
   feliz: [{ tag: 'confete', ponto: 'cabeca', deslocamento: [0, 6] }],
   tropeco: [{ tag: 'fumaca', ponto: 'cabeca', deslocamento: [0, 20] }],
@@ -788,7 +809,9 @@ const SKIN = {
     internet: 'work_web',
     ajudantes: 'helpers',
     organizando: 'compact',
+    acender: 'alert_on',
     alerta: 'alert',
+    sorrir: 'smile',
     feliz: 'happy',
     tropeco: 'stumble',
     erro: 'error',
@@ -824,5 +847,7 @@ gravar(join(PASTA_COMUM, 'sheet.png'), codificarPng(folhaObjetos.folha));
 gravar(join(PASTA_COMUM, 'sheet.json'), json(folhaObjetos.json));
 gravar(join(PASTA_COMUM, 'objetos.json'), json(objetosJson));
 
+// Com 1 px de margem o quadrado tem 32 px de lado: nos ícones de 32, 64 e 256 px cada pixel da arte cai inteiro.
+// `npm run gen:sprite` gera em seguida os ícones do Windows (src-tauri/icons) a partir desta imagem.
 const primeiroQuadroOcioso = corpoRenderizado[0].celulas[0].celula;
-gravar(CAMINHO_ICONE, codificarPng(ampliarCentralizado(recortarQuadrado(primeiroQuadroOcioso, 2), TAMANHO_ICONE)));
+gravar(CAMINHO_ICONE, codificarPng(ampliarCentralizado(recortarQuadrado(primeiroQuadroOcioso, 1), TAMANHO_ICONE)));

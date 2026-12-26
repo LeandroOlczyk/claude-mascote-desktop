@@ -1,5 +1,5 @@
 //! Configuração do app em `%APPDATA%\ClaudePet\config.json`: a porta do servidor local e as
-//! preferências do mascote (personagem, tamanho, canto, sono, balão, não perturbe).
+//! preferências do mascote (personagem, cor, tamanho, canto, sono, balão, não perturbe).
 //!
 //! O arquivo é do usuário e pode ter outras chaves, então a gravação mescla e nunca sobrescreve
 //! um JSON inválido. Um valor inválido vale o padrão só daquela chave, e o arquivo só é reescrito
@@ -16,6 +16,7 @@ use std::sync::{Mutex, PoisonError};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::color::{BodyColor, DEFAULT_COLOR};
 use crate::fs_atomic;
 use crate::skins;
 use crate::window_pos::{Corner, Point};
@@ -25,6 +26,7 @@ const APP_DIR: &str = "ClaudePet";
 const FILE_NAME: &str = "config.json";
 const PORT_KEY: &str = "porta";
 const CHARACTER_KEY: &str = "personagem";
+const COLOR_KEY: &str = "cor";
 const SCALE_KEY: &str = "escala";
 const CORNER_KEY: &str = "canto";
 const POSITION_KEY: &str = "posicao";
@@ -263,6 +265,7 @@ fn write_object(path: &Path, object: Map<String, Value>) -> Result<(), ConfigErr
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub personagem: String,
+    pub cor: BodyColor,
     pub escala: u8,
     /// `None`: posição livre (a janela fica em `posicao`).
     pub canto: Option<Corner>,
@@ -278,6 +281,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             personagem: DEFAULT_CHARACTER.to_owned(),
+            cor: DEFAULT_COLOR,
             escala: 3,
             canto: Some(crate::window_pos::DEFAULT_CORNER),
             posicao: None,
@@ -292,6 +296,7 @@ impl Default for Settings {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     Character(String),
+    Color(BodyColor),
     Scale(u8),
     /// Pelo menu: troca só o canto (a posição salva continua escolhendo o monitor).
     Corner(Corner),
@@ -309,6 +314,7 @@ impl Change {
     pub fn apply(&self, settings: &mut Settings) {
         match self {
             Change::Character(name) => settings.personagem.clone_from(name),
+            Change::Color(color) => settings.cor = *color,
             Change::Scale(scale) => settings.escala = *scale,
             Change::Corner(corner) => settings.canto = Some(*corner),
             Change::SleepMinutes(minutes) => settings.minutos_para_dormir = *minutes,
@@ -325,6 +331,7 @@ impl Change {
     pub fn patch(&self) -> Vec<(&'static str, Value)> {
         match self {
             Change::Character(name) => vec![(CHARACTER_KEY, json!(name))],
+            Change::Color(color) => vec![(COLOR_KEY, json!(color))],
             Change::Scale(scale) => vec![(SCALE_KEY, json!(scale))],
             Change::Corner(corner) => vec![(CORNER_KEY, json!(corner.key()))],
             Change::SleepMinutes(minutes) => vec![(SLEEP_KEY, json!(minutes))],
@@ -384,6 +391,9 @@ fn settings_from(object: &Map<String, Value>) -> Settings {
     let default = Settings::default();
     Settings {
         personagem: field(object, CHARACTER_KEY, default.personagem, parse_character),
+        cor: field(object, COLOR_KEY, default.cor, |v| {
+            v.as_str().and_then(BodyColor::from_key)
+        }),
         escala: field(object, SCALE_KEY, default.escala, |v| {
             v.as_u64().and_then(valid_scale)
         }),
@@ -638,7 +648,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = config_in(
             &dir,
-            r#"{"porta":47900,"personagem":"pikachu","escala":4,"canto":"superior-esquerdo",
+            r#"{"porta":47900,"personagem":"pikachu","cor":"lilas","escala":4,"canto":"superior-esquerdo",
                 "posicao":{"x":-1500,"y":200},"minutosParaDormir":30,"balao":false,"naoPerturbe":true}"#,
         );
 
@@ -648,6 +658,7 @@ mod tests {
             settings,
             Settings {
                 personagem: "pikachu".into(),
+                cor: BodyColor::Lilac,
                 escala: 4,
                 canto: Some(Corner::TopLeft),
                 posicao: Some(Point { x: -1500, y: 200 }),
@@ -680,7 +691,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let path = config_in(
             &dir,
-            r#"{"personagem":"../fora","escala":5,"canto":"meio","posicao":{"x":1.5,"y":2},
+            r#"{"personagem":"../fora","cor":"dourado","escala":5,"canto":"meio","posicao":{"x":1.5,"y":2},
                 "minutosParaDormir":0,"balao":"sim","naoPerturbe":true}"#,
         );
 
@@ -694,6 +705,9 @@ mod tests {
         for (contents, field_ok) in [
             (r#"{"escala":2}"#, true),
             (r#"{"escala":"3"}"#, false),
+            (r#"{"cor":"azul"}"#, true),
+            (r#"{"cor":"Azul"}"#, false),
+            (r#"{"cor":2}"#, false),
             (r#"{"minutosParaDormir":31}"#, false),
             (r#"{"minutosParaDormir":1}"#, true),
             (r#"{"personagem":"_comum"}"#, false),
@@ -723,7 +737,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&settings).unwrap(),
             serde_json::json!({
-                "personagem": "claude", "escala": 3, "canto": "inferior-direito",
+                "personagem": "claude", "cor": "terracota", "escala": 3, "canto": "inferior-direito",
                 "minutosParaDormir": 5, "balao": true, "naoPerturbe": false
             })
         );

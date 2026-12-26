@@ -158,6 +158,9 @@ function Get-SequenciaDemo {
         @{ Event = 'PreToolUse'; Tool = 'Grep'; Detail = 'function login' },
         @{ Event = 'PreToolUse'; Tool = 'WebSearch'; Detail = 'erro 401 no login' },
         @{ Event = 'PreToolUse'; Tool = 'Bash'; Detail = 'npm test' },
+        # Só a terceira falha seguida faz tropeçar.
+        @{ Event = 'PostToolUseFailure'; Tool = 'Bash'; Detail = 'npm test falhou com código 1' },
+        @{ Event = 'PostToolUseFailure'; Tool = 'Bash'; Detail = 'npm test falhou com código 1' },
         @{ Event = 'PostToolUseFailure'; Tool = 'Bash'; Detail = 'npm test falhou com código 1' },
         @{ Event = 'PermissionRequest'; Tool = 'Bash'; Detail = 'rm -rf build' },
         @{ Event = 'Notification'; NotificationType = 'permission_prompt'; Detail = 'Claude precisa da sua permissão' },

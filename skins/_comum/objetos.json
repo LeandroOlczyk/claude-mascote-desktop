@@ -6,7 +6,8 @@
       "deslocamento": [
         -14,
         13
-      ]
+      ],
+      "abertura": "notebook_abrindo"
     }
   ],
   "pensando": [
@@ -16,7 +17,8 @@
       "deslocamento": [
         -14,
         13
-      ]
+      ],
+      "abertura": "notebook_abrindo"
     }
   ],
   "ajudantes": [
@@ -26,7 +28,8 @@
       "deslocamento": [
         -14,
         13
-      ]
+      ],
+      "abertura": "notebook_abrindo"
     }
   ],
   "martelando": [
@@ -36,7 +39,8 @@
       "deslocamento": [
         -14,
         13
-      ]
+      ],
+      "abertura": "notebook_abrindo"
     }
   ],
   "escrevendo": [
@@ -46,7 +50,8 @@
       "deslocamento": [
         -14,
         13
-      ]
+      ],
+      "abertura": "notebook_abrindo"
     }
   ],
   "investigando": [
@@ -79,13 +84,23 @@
       ]
     }
   ],
+  "acender": [
+    {
+      "tag": "lampada_acendendo",
+      "ponto": "cabeca",
+      "deslocamento": [
+        0,
+        -2
+      ]
+    }
+  ],
   "alerta": [
     {
       "tag": "lampada",
       "ponto": "cabeca",
       "deslocamento": [
         0,
-        -7
+        -2
       ]
     }
   ],

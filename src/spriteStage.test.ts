@@ -1,0 +1,231 @@
+// O Sprite inteiro com a arte do disco, num canvas de mentira que anota o que foi desenhado:
+// o notebook abrindo e fechando e a cor do corpo.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import commonSheetJson from "../skins/_comum/sheet.json?raw";
+import objectsJson from "../skins/_comum/objetos.json?raw";
+import sheetJson from "../skins/claude/sheet.json?raw";
+import skinJson from "../skins/claude/skin.json?raw";
+import { computeLayout } from "./layout";
+import type { BodyColor } from "./palette";
+import { assembleSkin, type LoadedSkin } from "./skin";
+import { Sprite } from "./sprite";
+import { ANIM_CATALOG } from "./stateMachine";
+
+const PNG = "data:image/png;base64,AA==";
+const parsed = assembleSkin({
+  nome: "claude",
+  manifesto: JSON.parse(skinJson),
+  atlas: JSON.parse(sheetJson),
+  imagem: PNG,
+  comum: { atlas: JSON.parse(commonSheetJson), objetos: JSON.parse(objectsJson), imagem: PNG },
+});
+if (parsed.common === null) throw new Error("_comum inválido");
+const image = (name: string) => ({ name, naturalWidth: 1, naturalHeight: 1 }) as unknown as HTMLImageElement;
+const skin: LoadedSkin = { ...parsed, image: image("corpo"), common: { ...parsed.common, image: image("objetos") } };
+const layout = computeLayout(skin.config, skin.common, "left");
+
+/** "tag:quadro" de cada retângulo da planilha de objetos. */
+const objectNames = new Map<string, string>(
+  [...parsed.common.animations].flatMap(([tag, frames]) => frames.map((f, i) => [`${f.x},${f.y}`, `${tag}:${i}`] as const)),
+);
+
+type Drawn = { source: { name: string; color?: string }; at: string };
+let drawn: Drawn[];
+let sprite: Sprite;
+let paintedCanvases: number;
+
+/** Objetos do último desenho, sem o número do quadro quando já é o objeto (e não a abertura). */
+const objects = (): string[] =>
+  drawn
+    .filter(({ source }) => source.name === "objetos")
+    .map(({ at }) => objectNames.get(at) ?? at)
+    .map((name) => (name.startsWith("notebook_abrindo") ? name : (name.split(":")[0] ?? name)));
+
+const context = (canvas: { name: string }) => ({
+  canvas,
+  clearRect: () => (drawn = []),
+  drawImage: (source: Drawn["source"], x: number, y: number) => {
+    // Copiar uma imagem para um canvas novo (pintar, montar a máscara): o canvas passa a ser ela.
+    if (canvas.name === "novo") canvas.name = source.name;
+    else drawn.push({ source, at: `${x},${y}` });
+  },
+  getImageData: () => ({ data: new Uint8ClampedArray([0xd9, 0x77, 0x57, 255]), width: 1, height: 1 }),
+  putImageData: ({ data }: { data: Uint8ClampedArray }) => {
+    paintedCanvases++;
+    Object.assign(canvas, { color: [...data.slice(0, 3)].join() });
+  },
+});
+
+function fakeCanvas(name: string): HTMLCanvasElement {
+  const canvas = { name, style: {}, getContext: () => ctx };
+  const ctx = context(canvas);
+  return canvas as unknown as HTMLCanvasElement;
+}
+
+const show = (color: BodyColor = "terracota", scale = 3) => sprite.setSkin(skin, layout, scale, color);
+const pass = (ms: number) => vi.advanceTimersByTime(ms);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", globalThis);
+  vi.stubGlobal("document", { createElement: () => fakeCanvas("novo") });
+  drawn = [];
+  paintedCanvases = 0;
+  sprite = new Sprite(fakeCanvas("tela"));
+  show();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("notebook abrindo e fechando", () => {
+  it("abre em três quadros e só então mostra o texto", () => {
+    sprite.play("trabalhando");
+    expect(objects()).toEqual(["notebook_abrindo:0"]);
+    pass(120);
+    expect(objects()).toEqual(["notebook_abrindo:1"]);
+    pass(120);
+    expect(objects()).toEqual(["notebook_abrindo:2"]);
+    pass(120);
+    expect(objects()).toEqual(["editor"]);
+  });
+
+  it("fecha com os mesmos quadros ao contrário e some", () => {
+    sprite.play("trabalhando");
+    pass(5_000);
+    sprite.play("ocioso");
+    const seen = [objects()];
+    for (let i = 0; i < 3; i++) {
+      pass(120);
+      seen.push(objects());
+    }
+    expect(seen).toEqual([["notebook_abrindo:2"], ["notebook_abrindo:1"], ["notebook_abrindo:0"], []]);
+    pass(10_000);
+    expect(objects()).toEqual([]);
+  });
+
+  it("entre animações com notebook ele continua aberto", () => {
+    sprite.play("pensando");
+    pass(1_000);
+    for (const [anim, tag] of [["martelando", "terminal"], ["escrevendo", "editor"], ["ajudantes", "editor"]] as const) {
+      sprite.play(anim);
+      expect(objects()).toEqual([tag]);
+    }
+  });
+
+  it("trocar de ferramenta enquanto abre não reinicia nem acelera a abertura", () => {
+    sprite.play("pensando");
+    pass(100);
+    sprite.play("martelando");
+    expect(objects()).toEqual(["notebook_abrindo:0"]);
+    pass(20);
+    expect(objects()).toEqual(["notebook_abrindo:1"]);
+    pass(240);
+    expect(objects()).toEqual(["terminal"]);
+  });
+
+  it("voltar a trabalhar no meio do fechamento reabre de onde estava", () => {
+    sprite.play("trabalhando");
+    pass(1_000);
+    sprite.play("ocioso");
+    pass(120);
+    expect(objects()).toEqual(["notebook_abrindo:1"]);
+    sprite.play("trabalhando");
+    expect(objects()).toEqual(["notebook_abrindo:2"]);
+    pass(120);
+    expect(objects()).toEqual(["editor"]);
+  });
+
+  it("fechando, os objetos da animação nova já aparecem, por cima", () => {
+    sprite.play("trabalhando");
+    pass(1_000);
+    sprite.playIntro("acender", "alerta");
+    expect(objects()).toEqual(["notebook_abrindo:2", "lampada_acendendo"]);
+    pass(360);
+    expect(objects()).toEqual(["lampada_acendendo"]);
+  });
+
+  it("no arrasto e com movimento reduzido a troca é direta", () => {
+    sprite.play("trabalhando");
+    pass(1_000);
+    sprite.play("pendurado");
+    expect(objects()).toEqual([]);
+    sprite.setReducedMotion(true);
+    sprite.play("trabalhando");
+    expect(objects()).toEqual(["editor"]);
+    sprite.play("ocioso");
+    expect(objects()).toEqual([]);
+  });
+
+  it("ligar o movimento reduzido no meio conclui a transição na hora", () => {
+    sprite.play("trabalhando");
+    sprite.setReducedMotion(true);
+    expect(objects()).toEqual(["editor"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("sem os objetos compartilhados, trabalha só com o corpo", () => {
+    sprite.play("trabalhando");
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "azul");
+    expect(drawn.map(({ source }) => source.name)).toEqual(["corpo"]);
+    sprite.play("ocioso");
+    sprite.play("trabalhando");
+    expect(drawn.map(({ source }) => source.name)).toEqual(["corpo"]);
+  });
+
+  it("trocar a cor ou o tamanho no meio do trabalho não reabre o notebook", () => {
+    sprite.play("trabalhando");
+    pass(120);
+    show("azul");
+    expect(objects()).toEqual(["editor"]);
+    show("azul", 4);
+    expect(objects()).toEqual(["editor"]);
+  });
+
+  it("parado, sobra um timer só (o da animação), seja qual for o caminho", () => {
+    for (const anim of ANIM_CATALOG) {
+      sprite.play("trabalhando");
+      pass(50);
+      sprite.play(anim);
+      pass(1_000);
+      expect(vi.getTimerCount(), anim).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+describe("cor do corpo", () => {
+  const colors = () => drawn.map(({ source }) => [source.name, source.color ?? "original"]);
+
+  it("terracota usa a arte original, sem pintar", () => {
+    sprite.play("trabalhando");
+    expect(new Set(colors().map(([, color]) => color))).toEqual(new Set(["original"]));
+    expect(paintedCanvases).toBe(0);
+  });
+
+  it("a cor vale no corpo, nos ajudantes e nos objetos", () => {
+    show("verde");
+    sprite.play("ajudantes");
+    expect(colors()).toHaveLength(1 + layout.helperSlots.length + 1);
+    expect(new Set(colors().map(([, color]) => color))).toEqual(new Set(["111,176,127"]));
+  });
+
+  it("só pinta quando a cor muda; voltar a terracota volta à arte original", () => {
+    show("rosa");
+    show("rosa", 4);
+    expect(paintedCanvases).toBe(2);
+    show("terracota");
+    expect(colors()).toEqual([["corpo", "original"]]);
+  });
+
+  it("se o WebView não deixar pintar, fica a cor original e o erro vai para o log", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+    show("azul");
+    expect(colors()).toEqual([["corpo", "original"]]);
+    expect(log).toHaveBeenCalled();
+    log.mockRestore();
+  });
+});

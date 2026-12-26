@@ -1,12 +1,14 @@
 // Formatos que o Rust envia (configurações e eventos). Tudo que chega é validado antes de usar.
 
 import { asNumber, asRecord, asText, isRecord } from "./json";
+import { BODY_COLORS, type BodyColor, ORIGINAL_COLOR } from "./palette";
 
 export const CORNERS = ["inferior-direito", "inferior-esquerdo", "superior-direito", "superior-esquerdo"] as const;
 export type Corner = (typeof CORNERS)[number];
 
 export interface Settings {
   personagem: string;
+  cor: BodyColor;
   escala: number;
   /** null: posição livre (o layout é o do canto inferior direito). */
   canto: Corner | null;
@@ -19,6 +21,7 @@ export const DEFAULT_SKIN = "claude";
 
 export const DEFAULT_SETTINGS: Settings = {
   personagem: DEFAULT_SKIN,
+  cor: ORIGINAL_COLOR,
   escala: 3,
   canto: "inferior-direito",
   minutosParaDormir: 5,
@@ -48,6 +51,12 @@ function asCorner(value: unknown): Corner | null {
   return corner;
 }
 
+function asBodyColor(value: unknown): BodyColor {
+  const color = BODY_COLORS.find((candidate) => candidate === value);
+  if (color === undefined) throw new Error(`configurações > cor: esperava ${BODY_COLORS.join(", ")}.`);
+  return color;
+}
+
 /** Valida o retorno de `get_settings` e o evento `settings-changed`. */
 export function parseSettings(raw: unknown): Settings {
   const root = asRecord(raw, "configurações");
@@ -55,6 +64,7 @@ export function parseSettings(raw: unknown): Settings {
   if (!SKIN_NAME.test(personagem)) throw new Error("configurações > personagem: nome de pasta inválido.");
   return {
     personagem,
+    cor: asBodyColor(root.cor),
     escala: asIntegerBetween(root.escala, "configurações > escala", 1, 8),
     canto: asCorner(root.canto),
     minutosParaDormir: asIntegerBetween(root.minutosParaDormir, "configurações > minutosParaDormir", 1, 30),

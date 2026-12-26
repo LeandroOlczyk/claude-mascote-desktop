@@ -20,13 +20,35 @@
         "w": 16,
         "h": 18
       },
-      "duration": 130
+      "duration": 1000
     },
     {
-      "filename": "lampada_1",
+      "filename": "lampada_acendendo_0",
+      "frame": {
+        "x": 0,
+        "y": 18,
+        "w": 16,
+        "h": 18
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 18
+      },
+      "sourceSize": {
+        "w": 16,
+        "h": 18
+      },
+      "duration": 250
+    },
+    {
+      "filename": "lampada_acendendo_1",
       "frame": {
         "x": 16,
-        "y": 0,
+        "y": 18,
         "w": 16,
         "h": 18
       },
@@ -42,13 +64,13 @@
         "w": 16,
         "h": 18
       },
-      "duration": 110
+      "duration": 180
     },
     {
-      "filename": "lampada_2",
+      "filename": "lampada_acendendo_2",
       "frame": {
         "x": 32,
-        "y": 0,
+        "y": 18,
         "w": 16,
         "h": 18
       },
@@ -64,13 +86,13 @@
         "w": 16,
         "h": 18
       },
-      "duration": 130
+      "duration": 180
     },
     {
-      "filename": "lampada_3",
+      "filename": "lampada_acendendo_3",
       "frame": {
         "x": 48,
-        "y": 0,
+        "y": 18,
         "w": 16,
         "h": 18
       },
@@ -86,13 +108,13 @@
         "w": 16,
         "h": 18
       },
-      "duration": 110
+      "duration": 500
     },
     {
       "filename": "zzz_0",
       "frame": {
         "x": 0,
-        "y": 18,
+        "y": 36,
         "w": 20,
         "h": 20
       },
@@ -114,7 +136,7 @@
       "filename": "zzz_1",
       "frame": {
         "x": 20,
-        "y": 18,
+        "y": 36,
         "w": 20,
         "h": 20
       },
@@ -136,7 +158,7 @@
       "filename": "zzz_2",
       "frame": {
         "x": 40,
-        "y": 18,
+        "y": 36,
         "w": 20,
         "h": 20
       },
@@ -158,7 +180,7 @@
       "filename": "zzz_3",
       "frame": {
         "x": 60,
-        "y": 18,
+        "y": 36,
         "w": 20,
         "h": 20
       },
@@ -180,7 +202,7 @@
       "filename": "confete_0",
       "frame": {
         "x": 0,
-        "y": 38,
+        "y": 56,
         "w": 24,
         "h": 24
       },
@@ -202,7 +224,7 @@
       "filename": "confete_1",
       "frame": {
         "x": 24,
-        "y": 38,
+        "y": 56,
         "w": 24,
         "h": 24
       },
@@ -224,7 +246,7 @@
       "filename": "confete_2",
       "frame": {
         "x": 48,
-        "y": 38,
+        "y": 56,
         "w": 24,
         "h": 24
       },
@@ -246,7 +268,7 @@
       "filename": "confete_3",
       "frame": {
         "x": 72,
-        "y": 38,
+        "y": 56,
         "w": 24,
         "h": 24
       },
@@ -268,7 +290,7 @@
       "filename": "fumaca_0",
       "frame": {
         "x": 0,
-        "y": 62,
+        "y": 80,
         "w": 24,
         "h": 16
       },
@@ -290,7 +312,7 @@
       "filename": "fumaca_1",
       "frame": {
         "x": 24,
-        "y": 62,
+        "y": 80,
         "w": 24,
         "h": 16
       },
@@ -312,7 +334,7 @@
       "filename": "fumaca_2",
       "frame": {
         "x": 48,
-        "y": 62,
+        "y": 80,
         "w": 24,
         "h": 16
       },
@@ -334,7 +356,7 @@
       "filename": "fumaca_3",
       "frame": {
         "x": 72,
-        "y": 62,
+        "y": 80,
         "w": 24,
         "h": 16
       },
@@ -356,7 +378,7 @@
       "filename": "fumaca_4",
       "frame": {
         "x": 96,
-        "y": 62,
+        "y": 80,
         "w": 24,
         "h": 16
       },
@@ -378,7 +400,7 @@
       "filename": "nuvem_0",
       "frame": {
         "x": 0,
-        "y": 78,
+        "y": 96,
         "w": 24,
         "h": 18
       },
@@ -400,7 +422,7 @@
       "filename": "nuvem_1",
       "frame": {
         "x": 24,
-        "y": 78,
+        "y": 96,
         "w": 24,
         "h": 18
       },
@@ -422,7 +444,7 @@
       "filename": "nuvem_2",
       "frame": {
         "x": 48,
-        "y": 78,
+        "y": 96,
         "w": 24,
         "h": 18
       },
@@ -444,7 +466,7 @@
       "filename": "nuvem_3",
       "frame": {
         "x": 72,
-        "y": 78,
+        "y": 96,
         "w": 24,
         "h": 18
       },
@@ -466,7 +488,7 @@
       "filename": "terminal_0",
       "frame": {
         "x": 0,
-        "y": 96,
+        "y": 114,
         "w": 24,
         "h": 13
       },
@@ -488,7 +510,7 @@
       "filename": "terminal_1",
       "frame": {
         "x": 24,
-        "y": 96,
+        "y": 114,
         "w": 24,
         "h": 13
       },
@@ -510,7 +532,7 @@
       "filename": "terminal_2",
       "frame": {
         "x": 48,
-        "y": 96,
+        "y": 114,
         "w": 24,
         "h": 13
       },
@@ -532,7 +554,7 @@
       "filename": "terminal_3",
       "frame": {
         "x": 72,
-        "y": 96,
+        "y": 114,
         "w": 24,
         "h": 13
       },
@@ -554,7 +576,7 @@
       "filename": "terminal_4",
       "frame": {
         "x": 96,
-        "y": 96,
+        "y": 114,
         "w": 24,
         "h": 13
       },
@@ -576,7 +598,7 @@
       "filename": "terminal_5",
       "frame": {
         "x": 120,
-        "y": 96,
+        "y": 114,
         "w": 24,
         "h": 13
       },
@@ -598,7 +620,7 @@
       "filename": "editor_0",
       "frame": {
         "x": 0,
-        "y": 109,
+        "y": 127,
         "w": 24,
         "h": 13
       },
@@ -620,7 +642,7 @@
       "filename": "editor_1",
       "frame": {
         "x": 24,
-        "y": 109,
+        "y": 127,
         "w": 24,
         "h": 13
       },
@@ -642,7 +664,7 @@
       "filename": "editor_2",
       "frame": {
         "x": 48,
-        "y": 109,
+        "y": 127,
         "w": 24,
         "h": 13
       },
@@ -664,7 +686,7 @@
       "filename": "editor_3",
       "frame": {
         "x": 72,
-        "y": 109,
+        "y": 127,
         "w": 24,
         "h": 13
       },
@@ -686,7 +708,7 @@
       "filename": "editor_4",
       "frame": {
         "x": 96,
-        "y": 109,
+        "y": 127,
         "w": 24,
         "h": 13
       },
@@ -708,7 +730,7 @@
       "filename": "editor_5",
       "frame": {
         "x": 120,
-        "y": 109,
+        "y": 127,
         "w": 24,
         "h": 13
       },
@@ -727,10 +749,76 @@
       "duration": 450
     },
     {
+      "filename": "notebook_abrindo_0",
+      "frame": {
+        "x": 0,
+        "y": 140,
+        "w": 24,
+        "h": 13
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 13
+      },
+      "sourceSize": {
+        "w": 24,
+        "h": 13
+      },
+      "duration": 120
+    },
+    {
+      "filename": "notebook_abrindo_1",
+      "frame": {
+        "x": 24,
+        "y": 140,
+        "w": 24,
+        "h": 13
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 13
+      },
+      "sourceSize": {
+        "w": 24,
+        "h": 13
+      },
+      "duration": 120
+    },
+    {
+      "filename": "notebook_abrindo_2",
+      "frame": {
+        "x": 48,
+        "y": 140,
+        "w": 24,
+        "h": 13
+      },
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 13
+      },
+      "sourceSize": {
+        "w": 24,
+        "h": 13
+      },
+      "duration": 120
+    },
+    {
       "filename": "lupa_0",
       "frame": {
         "x": 0,
-        "y": 122,
+        "y": 153,
         "w": 20,
         "h": 20
       },
@@ -752,7 +840,7 @@
       "filename": "lupa_1",
       "frame": {
         "x": 20,
-        "y": 122,
+        "y": 153,
         "w": 20,
         "h": 20
       },
@@ -774,7 +862,7 @@
       "filename": "lupa_2",
       "frame": {
         "x": 40,
-        "y": 122,
+        "y": 153,
         "w": 20,
         "h": 20
       },
@@ -796,7 +884,7 @@
       "filename": "lupa_3",
       "frame": {
         "x": 60,
-        "y": 122,
+        "y": 153,
         "w": 20,
         "h": 20
       },
@@ -818,7 +906,7 @@
       "filename": "antena_0",
       "frame": {
         "x": 0,
-        "y": 142,
+        "y": 173,
         "w": 16,
         "h": 20
       },
@@ -840,7 +928,7 @@
       "filename": "antena_1",
       "frame": {
         "x": 16,
-        "y": 142,
+        "y": 173,
         "w": 16,
         "h": 20
       },
@@ -862,7 +950,7 @@
       "filename": "antena_2",
       "frame": {
         "x": 32,
-        "y": 142,
+        "y": 173,
         "w": 16,
         "h": 20
       },
@@ -884,7 +972,7 @@
       "filename": "antena_3",
       "frame": {
         "x": 48,
-        "y": 142,
+        "y": 173,
         "w": 16,
         "h": 20
       },
@@ -906,7 +994,7 @@
       "filename": "papeis_0",
       "frame": {
         "x": 0,
-        "y": 162,
+        "y": 193,
         "w": 20,
         "h": 16
       },
@@ -928,7 +1016,7 @@
       "filename": "papeis_1",
       "frame": {
         "x": 20,
-        "y": 162,
+        "y": 193,
         "w": 20,
         "h": 16
       },
@@ -950,7 +1038,7 @@
       "filename": "papeis_2",
       "frame": {
         "x": 40,
-        "y": 162,
+        "y": 193,
         "w": 20,
         "h": 16
       },
@@ -972,7 +1060,7 @@
       "filename": "papeis_3",
       "frame": {
         "x": 60,
-        "y": 162,
+        "y": 193,
         "w": 20,
         "h": 16
       },
@@ -994,7 +1082,7 @@
       "filename": "exclamacao_0",
       "frame": {
         "x": 0,
-        "y": 178,
+        "y": 209,
         "w": 12,
         "h": 16
       },
@@ -1016,7 +1104,7 @@
       "filename": "exclamacao_1",
       "frame": {
         "x": 12,
-        "y": 178,
+        "y": 209,
         "w": 12,
         "h": 16
       },
@@ -1038,7 +1126,7 @@
       "filename": "exclamacao_2",
       "frame": {
         "x": 24,
-        "y": 178,
+        "y": 209,
         "w": 12,
         "h": 16
       },
@@ -1060,7 +1148,7 @@
       "filename": "exclamacao_3",
       "frame": {
         "x": 36,
-        "y": 178,
+        "y": 209,
         "w": 12,
         "h": 16
       },
@@ -1086,74 +1174,86 @@
     "format": "RGBA8888",
     "size": {
       "w": 144,
-      "h": 194
+      "h": 225
     },
     "scale": "1",
     "frameTags": [
       {
         "name": "lampada",
         "from": 0,
-        "to": 3,
+        "to": 0,
+        "direction": "forward"
+      },
+      {
+        "name": "lampada_acendendo",
+        "from": 1,
+        "to": 4,
         "direction": "forward"
       },
       {
         "name": "zzz",
-        "from": 4,
-        "to": 7,
+        "from": 5,
+        "to": 8,
         "direction": "forward"
       },
       {
         "name": "confete",
-        "from": 8,
-        "to": 11,
+        "from": 9,
+        "to": 12,
         "direction": "forward"
       },
       {
         "name": "fumaca",
-        "from": 12,
-        "to": 16,
+        "from": 13,
+        "to": 17,
         "direction": "forward"
       },
       {
         "name": "nuvem",
-        "from": 17,
-        "to": 20,
+        "from": 18,
+        "to": 21,
         "direction": "forward"
       },
       {
         "name": "terminal",
-        "from": 21,
-        "to": 26,
+        "from": 22,
+        "to": 27,
         "direction": "forward"
       },
       {
         "name": "editor",
-        "from": 27,
-        "to": 32,
+        "from": 28,
+        "to": 33,
         "direction": "forward"
       },
       {
-        "name": "lupa",
-        "from": 33,
+        "name": "notebook_abrindo",
+        "from": 34,
         "to": 36,
         "direction": "forward"
       },
       {
-        "name": "antena",
+        "name": "lupa",
         "from": 37,
         "to": 40,
         "direction": "forward"
       },
       {
-        "name": "papeis",
+        "name": "antena",
         "from": 41,
         "to": 44,
         "direction": "forward"
       },
       {
-        "name": "exclamacao",
+        "name": "papeis",
         "from": 45,
         "to": 48,
+        "direction": "forward"
+      },
+      {
+        "name": "exclamacao",
+        "from": 49,
+        "to": 52,
         "direction": "forward"
       }
     ]

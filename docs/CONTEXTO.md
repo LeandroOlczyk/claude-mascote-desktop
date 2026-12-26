@@ -16,17 +16,17 @@ Fases: 0 protótipo, 1 integração, 2 arte e vida (catálogo, objetos, skins, c
 - Rust (em `src-tauri/`): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` (2 testes de link simbólico real são `#[ignore]`).
 - Desenvolvimento: `npm run tauri dev` · Instalador: `npm run tauri build` → `src-tauri/target/release/bundle/nsis/ClaudePet_<versão>_x64-setup.exe`
 - GitHub: `.github/workflows/instalador.yml` (tag `vX.Y.Z` = `version` do tauri.conf.json → Release em rascunho; manual → artefato). Guia: `docs/INSTALAR.md`.
-- Arte provisória: `npm run gen:sprite` (gera `skins/claude`, `skins/_comum` e `tools/icon.png`), depois `npm run tauri icon tools/icon.png`.
-- Simular eventos: `powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm test" [-Cwd C:\proj\app]` · `-Demo` passa por 19 eventos.
+- Arte provisória: `npm run gen:sprite` (gera `skins/claude`, `skins/_comum`, `tools/icon.png` e, a partir dele, os ícones do app em `src-tauri/icons`).
+- Simular eventos: `powershell -File tools/send-event.ps1 -Event PreToolUse -Tool Bash -Detail "npm test" [-Cwd C:\proj\app]` · `-Demo` passa por 21 eventos.
 - Hooks: `ClaudePet.exe --install-hooks [--port N] [--settings CAMINHO] [--shell auto|bash|powershell]` / `--uninstall-hooks` / `--help`.
 
 ## Pastas
 - `src/` — `main.ts` (partida), `controller.ts` (liga máquina, sprite, balão, cliques, olhar, arrasto), `stateMachine.ts` (evento → estado; pura),
   `presentation.ts` (saída da máquina + preferências → animação/balão), `settingsApplier.ts`, `interaction.ts` (regras de clique/arrasto/olhar; puras),
   `pointerBinding.ts` (DOM + evento `pointer`), `hitmask.ts` (máscara alfa por quadro), `skin.ts`, `overlays.ts` (objetos e ajudantes),
-  `layout.ts` (tamanho do canvas e da janela), `sprite.ts`, `catalog.ts` ("Ver todas as animações"), `bubble.ts`, `backend.ts` (invoke/eventos validados),
+  `propTransition.ts` (notebook abrindo e fechando), `palette.ts` (tons de cada cor), `layout.ts` (tamanho do canvas e da janela), `sprite.ts`, `catalog.ts` ("Ver todas as animações"), `bubble.ts`, `backend.ts` (invoke/eventos validados),
   `contracts.ts` + `json.ts` (validação do que vem do Rust).
-- `src-tauri/src/` — `lib.rs` (CLI, comandos `#[tauri::command]`, partida), `config.rs`, `skins.rs`, `server.rs`, `hooks_installer.rs`, `tray.rs` (menu único
+- `src-tauri/src/` — `lib.rs` (CLI, comandos `#[tauri::command]`, partida), `config.rs`, `color.rs`, `skins.rs`, `server.rs`, `hooks_installer.rs`, `tray.rs` (menu único
   da bandeja e do botão direito), `pointer.rs` (amostragem do cursor, click-through, arrasto), `focus.rs` (achar/trazer a janela que espera),
   `watcher.rs` (tela cheia e monitores), `window_pos.rs` (cálculo puro de posição), `placement.rs` (cálculo → janela), `state.rs`, `win32.rs` (todo o `unsafe`),
   `app_log.rs` (`log_error!`/`log_info!`), `single_instance.rs`, `autostart.rs` (entrada Run), `backups.rs` (poda dos backups do settings.json).
@@ -36,7 +36,7 @@ Fases: 0 protótipo, 1 integração, 2 arte e vida (catálogo, objetos, skins, c
 
 ## Contratos (detalhes na ficha da Fase 2)
 - config.json (`%APPDATA%\ClaudePet\config.json`, dono `config.rs`, gravação mescla e preserva chaves desconhecidas): `porta` (1024–65535, 47823),
-  `personagem` ("claude"), `escala` (2|3|4, 3; substitui a do skin.json), `canto` (inferior-direito|inferior-esquerdo|superior-direito|superior-esquerdo|null),
+  `personagem` ("claude"), `cor` (terracota|azul|verde|lilas|rosa; troca os tons #D97757 e #B5573A da arte), `escala` (2|3|4, 3; substitui a do skin.json), `canto` (inferior-direito|inferior-esquerdo|superior-direito|superior-esquerdo|null),
   `posicao` ({x,y} físicos ou null), `minutosParaDormir` (1–30, 5), `balao` (true), `naoPerturbe` (false). Valor inválido → padrão daquela chave.
 - Comandos: `server_status`, `get_settings`, `load_skin({nome})` → `{nome, manifesto, atlas, imagem: data URL, comum|null}`, `set_click_through({ignore})`,
   `start_drag({grabX, grabY})` (ponto de pega, lógico), `open_menu`, `focus_waiting_window({project})` → bool, `set_content_size({width,height})` (lógicos, 96–640).
@@ -47,8 +47,8 @@ Fases: 0 protótipo, 1 integração, 2 arte e vida (catálogo, objetos, skins, c
   `"async": true`, `"timeout": 5`; variante PowerShell sem proxy. O texto `X-ClaudePet` no comando marca as entradas do mascote.
 - Skins: raízes `%APPDATA%\ClaudePet\skins\<nome>` (vence) e recursos do app (em debug, `skins/` do repositório). Nome `^[a-z0-9][a-z0-9_-]{0,39}$`;
   `_` reservado; links/junções recusados; JSON ≤ 1 MB, PNG ≤ 8 MB. skin.json: `{nome, quadro, escala, fps, cabeca, mao, tags:{<animação lógica>: <tag>}}`.
-  Obrigatórias: ocioso, trabalhando, alerta, dormindo, feliz; as outras caem num fallback (`skin.ts`, `skins/LEIAME.md`). Catálogo: 22 animações lógicas.
-- Objetos (`_comum/objetos.json`): `{ <animação lógica>: [{tag, ponto: "cabeca"|"mao", deslocamento:[dx,dy]}] }`; âncora = centro da base do quadro do objeto.
+  Obrigatórias: ocioso, trabalhando, alerta, dormindo, feliz; as outras caem num fallback (`skin.ts`, `skins/LEIAME.md`). Catálogo: 24 animações lógicas.
+- Objetos (`_comum/objetos.json`): `{ <animação lógica>: [{tag, ponto: "cabeca"|"mao", deslocamento:[dx,dy], abertura?: tag}] }`; âncora = centro da base do quadro do objeto.
 
 ## Padrões e decisões
 - TypeScript `strict`; texto do Claude Code só por `textContent`. Tudo que vem do Rust é validado (`contracts.ts`). Máquina de estados com relógio injetado.
@@ -56,6 +56,10 @@ Fases: 0 protótipo, 1 integração, 2 arte e vida (catálogo, objetos, skins, c
   Trabalho sem eventos só expira em 15 min (`staleWorkMs`; não depende dos minutos até dormir). Os hooks são assíncronos: eventos que fecham algo
   (PostToolUse, PostToolUseFailure, PermissionDenied, SubagentStop) até 3 s depois do fim do turno são atrasados e não reativam o trabalho; depois
   disso, reativam (menos o SubagentStop). Compactar no meio do trabalho volta a "pensando"; `/compact` ou compactação com o Claude parado, a ocioso.
+- Aviso discreto (pedido do dono): a lâmpada se acende uma vez (`acender`) e fica acesa, com o corpo parado. O clique a apaga (`acknowledge`) e traz a
+  janela; só um pedido novo a reacende (a Notification repetida do mesmo pedido é ignorada).
+- Reações na medida: turno de 1 min ou mais (`longTurnMs`) termina em confete, os outros em sorriso (`sorrir`); o tropeço só vem a cada 3 falhas
+  de ferramenta seguidas (`FAILURES_TO_STUMBLE`), e as outras não mudam nada na tela.
 - Uma instância por usuário (`single_instance.rs`, evento nomeado do Windows; nome próprio em debug): abrir de novo só traz de volta o mascote oculto.
 - Foco: `"focusable": false` (WS_EX_NOACTIVATE) + subclasse que responde `MA_NOACTIVATE` a `WM_MOUSEACTIVATE`. Só o clique na lâmpada muda o primeiro
   plano (traz o terminal); o menu do botão direito ativa a janela e devolve o primeiro plano ao fechar.

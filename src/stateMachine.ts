@@ -36,7 +36,9 @@ export const ANIM_CATALOG = [
   "internet",
   "ajudantes",
   "organizando",
+  "acender",
   "alerta",
+  "sorrir",
   "feliz",
   "tropeco",
   "erro",
@@ -71,6 +73,8 @@ export interface PetOptions {
   staleLampMs: number;
   /** Sem eventos por este tempo, o trabalho é dado como interrompido (pensar ou um comando longo não mandam eventos). */
   staleWorkMs: number;
+  /** A partir desta duração, o fim do turno merece confete; antes, só um sorriso. */
+  longTurnMs: number;
 }
 
 const MINUTE_MS = 60_000;
@@ -82,6 +86,7 @@ const DEFAULT_OPTIONS: PetOptions = {
   errorMs: 5_000,
   staleLampMs: 30 * MINUTE_MS,
   staleWorkMs: 15 * MINUTE_MS,
+  longTurnMs: MINUTE_MS,
 };
 
 const DEFAULT_SESSION = "default";
@@ -107,6 +112,8 @@ const NOTIFICATION_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["elicitation_dialog", "Tenho uma pergunta para você"],
 ]);
 const NOTIFICATION_DEFAULT = "Estou esperando você";
+/** Lembretes que repetem, segundos depois, um pedido já feito (os outros tipos são sempre pedidos novos). */
+const REMINDERS: ReadonlySet<string | null> = new Set([null, "permission_prompt", "idle_prompt"]);
 
 const PERMISSION_VERBS: ReadonlyMap<string, string> = new Map([
   ["Bash", "rodar"],
@@ -156,6 +163,12 @@ interface Session {
   seq: number;
   /** Compactando a memória no meio de um trabalho, que continua depois. */
   resumesAfterCompact: boolean;
+  /** Quando o turno (do pedido ao fim da resposta) começou; null fora de um turno. */
+  turnStartedAt: number | null;
+  /** Ferramentas que falharam em seguida, sem nenhuma dar certo no meio. */
+  failures: number;
+  /** O usuário clicou na lâmpada: ela se apaga e só volta com um pedido novo. */
+  acknowledged: boolean;
 }
 
 type View = Pick<Output, "state" | "anim" | "message">;
@@ -175,9 +188,13 @@ interface SetEffect {
   /** undefined: mantém a mensagem atual. */
   message: string | null | undefined;
   resumesAfterCompact?: boolean;
+  /** undefined: mantém a contagem de falhas seguidas. */
+  failures?: number;
+  /** Um pedido do usuário: o turno começa agora, mesmo que o anterior não tenha avisado o fim. */
+  startsTurn?: boolean;
 }
 
-type Effect = SetEffect | { kind: "touch" } | { kind: "end" };
+type Effect = SetEffect | { kind: "touch"; failures?: number } | { kind: "end" };
 
 const IDLE: View = { state: "ocioso", anim: "ocioso", message: null };
 
@@ -185,12 +202,12 @@ function set(
   state: SessionState,
   anim: AnimName | null,
   message: string | null | undefined,
-  extra: Partial<Pick<SetEffect, "intro" | "resumesAfterCompact">> = {},
+  extra: Partial<Pick<SetEffect, "intro" | "resumesAfterCompact" | "failures" | "startsTurn">> = {},
 ): SetEffect {
   return { kind: "set", state, anim, message, intro: null, ...extra };
 }
 
-const attention = (message: string): SetEffect => set("lampada", "alerta", message);
+const attention = (message: string): SetEffect => set("lampada", "alerta", message, { intro: "acender" });
 
 function withDetail(verb: string, detail: string | null): string {
   return detail ? `${verb} ${detail}` : `${verb}...`;
@@ -242,8 +259,31 @@ const isLate = (event: string, prev: Session | undefined, t: number): boolean =>
  * meio dela), prova que o Claude está trabalhando.
  */
 function toolEndEffect(prev: Session | undefined): Effect {
-  if (prev?.state === "lampada") return set("trabalhando", "trabalhando", null);
-  return isBusy(prev) ? { kind: "touch" } : set("pensando", "pensando", null);
+  if (prev?.state === "lampada") return set("trabalhando", "trabalhando", null, { failures: 0 });
+  return isBusy(prev) ? { kind: "touch", failures: 0 } : set("pensando", "pensando", null);
+}
+
+/** Falhar uma vez é rotina (o Claude corrige e segue). O tropeço fica para cada tantas falhas seguidas. */
+const FAILURES_TO_STUMBLE = 3;
+
+function toolFailureEffect(detail: string | null, prev: Session | undefined): Effect {
+  const failures = (prev?.failures ?? 0) + 1;
+  if (failures % FAILURES_TO_STUMBLE !== 0) {
+    return isBusy(prev) ? { kind: "touch", failures } : set("trabalhando", null, null, { failures });
+  }
+  return set("trabalhando", null, detail ? `Ops: ${detail}` : "Ops!", { intro: "tropeco", failures });
+}
+
+function turnEndEffect(prev: Session | undefined, t: number, longTurnMs: number): Effect {
+  const startedAt = prev?.turnStartedAt ?? t;
+  return set("comemorando", t - startedAt >= longTurnMs ? "feliz" : "sorrir", "Pronto!");
+}
+
+/** Início do turno depois do efeito: o trabalho o abre, a espera pelo usuário o mantém e o fim o fecha. */
+function turnStart({ state, startsTurn }: SetEffect, prev: Session | undefined, t: number): number | null {
+  if (startsTurn) return t;
+  if (TURN_ENDED.has(state)) return null;
+  return prev?.turnStartedAt ?? (state === "lampada" ? null : t);
 }
 
 const isCompacting = (session: Session | undefined): boolean => session?.anim === "organizando";
@@ -267,7 +307,7 @@ function sessionStartEffect(folder: string | null, prev: Session | undefined, t:
 }
 
 /** Traduz um evento na tabela da ficha. null = evento ignorado. */
-function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number): Effect | null {
+function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number, longTurnMs: number): Effect | null {
   if (isLate(ev.event, prev, t)) return { kind: "touch" };
   // O que acaba durante a compactação não a interrompe.
   if (isCompacting(prev) && CLOSING_EVENTS.has(ev.event)) return { kind: "touch" };
@@ -275,7 +315,7 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number): Effec
     case "SessionStart":
       return sessionStartEffect(ev.detail, prev, t);
     case "UserPromptSubmit":
-      return set("pensando", "pensando", "Lendo seu pedido...");
+      return set("pensando", "pensando", "Lendo seu pedido...", { startsTurn: true, failures: 0 });
     case "PreToolUse":
       return toolEffect(ev);
     case "SubagentStart":
@@ -283,24 +323,23 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number): Effec
     case "SubagentStop":
       // Um ajudante em segundo plano pode acabar com o Claude já parado.
       if (prev === undefined || TURN_ENDED.has(prev.state)) return null;
-      return set("trabalhando", "trabalhando", undefined);
+      return set("trabalhando", "trabalhando", prev.state === "lampada" ? null : undefined);
     case "PostToolUse":
     case "PermissionDenied":
       return toolEndEffect(prev);
     case "PostToolUseFailure":
-      return set("trabalhando", null, ev.detail ? `Ops: ${ev.detail}` : "Ops!", {
-        intro: "tropeco",
-      });
+      return toolFailureEffect(ev.detail, prev);
     case "PermissionRequest":
       return attention(permissionMessage(ev.toolName, ev.detail));
     case "Notification": {
       const message = notificationMessage(ev.notificationType);
-      return message === undefined ? null : attention(message);
+      const alreadySeen = prev?.acknowledged === true && REMINDERS.has(ev.notificationType);
+      return message === undefined || alreadySeen ? null : attention(message);
     }
     case "PreCompact":
       return compactEffect(ev.trigger, prev);
     case "Stop":
-      return set("comemorando", "feliz", "Pronto!");
+      return turnEndEffect(prev, t, longTurnMs);
     case "StopFailure":
       return set("erro", "erro", ev.detail ? `Deu erro: ${ev.detail}` : "Deu erro");
     case "Interrupt":
@@ -358,7 +397,7 @@ export class PetMachine {
     const t = this.now();
     this.forgetEnded(t);
     if (CLOSING_EVENTS.has(ev.event) && this.endedAt.has(key)) return null;
-    const effect = effectFor(ev, this.sessions.get(key), t);
+    const effect = effectFor(ev, this.sessions.get(key), t, this.options.longTurnMs);
     if (effect === null) return null;
 
     const wasAsleep = isAsleep(this.view().state);
@@ -369,7 +408,9 @@ export class PetMachine {
 
     const next = this.view();
     if (next.message !== null) this.lastMessage = next.message;
-    const shownIntro = wasAsleep ? "espreguicar" : intro;
+    // Com a lâmpada já acesa, nenhuma intro (nem de outra sessão) a apaga e acende de novo.
+    const staysLit = this.shown.state === "lampada" && next.state === "lampada";
+    const shownIntro = wasAsleep ? "espreguicar" : staysLit ? null : intro;
     const unchanged = shownIntro === null && sameView(next, this.shown);
     this.shown = next;
     return unchanged ? null : { ...next, intro: shownIntro };
@@ -377,7 +418,7 @@ export class PetMachine {
 
   /**
    * Clique simples no mascote: pulo e a última mensagem. null quando é ignorado:
-   * dormindo (só o duplo clique acorda) e com a lâmpada acesa (o clique traz a janela).
+   * dormindo (só o duplo clique acorda) e com a lâmpada acesa (o clique a apaga: `acknowledge`).
    */
   poke(): Output | null {
     const view = this.view();
@@ -392,6 +433,18 @@ export class PetMachine {
     this.restMessage = null;
     this.shown = this.view();
     return { ...this.shown, intro: "espreguicar" };
+  }
+
+  /** O usuário viu o pedido: apaga a lâmpada da sessão que manda na exibição. null sem lâmpada acesa. */
+  acknowledge(): Output | null {
+    const top = this.top();
+    if (top?.view.state !== "lampada") return null;
+    top.session.acknowledged = true;
+    this.restBase = this.now();
+    this.shown = this.view();
+    // Parado depois do clique, o mascote não repete no balão uma saudação antiga.
+    const message = this.shown.state === "ocioso" ? null : this.shown.message;
+    return { ...this.shown, message, intro: null };
   }
 
   /** Pasta do projeto da sessão que está com a lâmpada acesa; null sem lâmpada ou sem projeto. */
@@ -432,6 +485,7 @@ export class PetMachine {
           project: project ?? prev?.project ?? null,
           lastEventAt: t,
           seq: ++this.seq,
+          failures: effect.failures ?? prev?.failures ?? 0,
         });
         return null;
       case "set":
@@ -445,6 +499,9 @@ export class PetMachine {
           lastEventAt: t,
           seq: ++this.seq,
           resumesAfterCompact: effect.resumesAfterCompact ?? false,
+          turnStartedAt: turnStart(effect, prev, t),
+          failures: effect.failures ?? (TURN_ENDED.has(effect.state) ? 0 : (prev?.failures ?? 0)),
+          acknowledged: false,
         });
         return effect.intro;
     }
@@ -493,11 +550,12 @@ export class PetMachine {
     return top.state === "ocioso" ? this.withSleep(top, this.now()) : top;
   }
 
-  /** Estado da sessão considerando expiração (comemorando/erro) e inatividade. */
+  /** Estado da sessão considerando expiração (comemorando/erro), lâmpada já vista e inatividade. */
   private effective(session: Session, t: number): View {
     const { celebrateMs, errorMs, sleepAfterMs, staleLampMs, staleWorkMs } = this.options;
     const age = t - session.since;
     const expired =
+      session.acknowledged ||
       (session.state === "comemorando" && age >= celebrateMs) ||
       (session.state === "erro" && age >= errorMs);
     const staleAfter = isBusy(session) ? staleWorkMs : session.state === "lampada" ? staleLampMs : sleepAfterMs;
@@ -524,6 +582,9 @@ function newSession(t: number): Session {
     lastEventAt: t,
     seq: 0,
     resumesAfterCompact: false,
+    turnStartedAt: null,
+    failures: 0,
+    acknowledged: false,
   };
 }
 

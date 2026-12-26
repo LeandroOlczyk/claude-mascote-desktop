@@ -1,9 +1,10 @@
-// Aplica as configurações na hora: personagem, escala, canto, tempo para dormir, balão e "Não perturbe".
+// Aplica as configurações na hora: personagem, cor, escala, canto, tempo para dormir, balão e "Não perturbe".
 // Fala com o resto por portas, então roda nos testes sem DOM nem Tauri.
 
 import { type Settings, DEFAULT_SKIN } from "./contracts";
 import type { PetController } from "./controller";
 import { type Alignment, alignmentFor, computeLayout, type ContentSize, contentSize, helperSideFor, type PetLayout } from "./layout";
+import type { BodyColor } from "./palette";
 import type { LoadedSkin } from "./skin";
 
 export const SKIN_MISSING_MESSAGE = "Não encontrei o personagem. Reinstale o ClaudePet.";
@@ -24,7 +25,7 @@ export const skinFallbackMessage = (nome: string, reason = ""): string =>
 
 export interface SettingsTarget {
   loadSkin(nome: string): Promise<LoadedSkin>;
-  showSkin(skin: LoadedSkin, layout: PetLayout, scale: number): void;
+  showSkin(skin: LoadedSkin, layout: PetLayout, scale: number, color: BodyColor): void;
   setAlignment(alignment: Alignment): void;
   resizeWindow(size: ContentSize): Promise<void>;
 }
@@ -42,7 +43,7 @@ export class SettingsApplier {
   /** Personagem pedido da última vez (mesmo que tenha caído no Claude). */
   private skinName: string | null = null;
   /** O que está na tela: o layout só depende da escala e do alinhamento, não do canto em si. */
-  private shown: { escala: number; alignment: Alignment; size: ContentSize } | null = null;
+  private shown: { cor: BodyColor; escala: number; alignment: Alignment; size: ContentSize } | null = null;
   /** Por que o personagem pedido não abriu (vai no aviso do Claude). */
   private failure = "";
   private queue: Promise<void> = Promise.resolve();
@@ -65,10 +66,15 @@ export class SettingsApplier {
     this.pet.setSleepMinutes(settings.minutosParaDormir);
     if (this.skin === null || settings.personagem !== this.skinName) {
       if (!(await this.switchSkin(settings.personagem))) return;
-    } else if (this.shown !== null && this.shown.escala === settings.escala && sameAlignment(this.shown.alignment, alignmentFor(settings.canto))) {
+    } else if (this.alreadyShown(settings)) {
       return;
     }
     await this.layOut(settings);
+  }
+
+  private alreadyShown({ cor, escala, canto }: Settings): boolean {
+    const { shown } = this;
+    return shown !== null && shown.cor === cor && shown.escala === escala && sameAlignment(shown.alignment, alignmentFor(canto));
   }
 
   /** Carrega o personagem; se falhar, o Claude, com aviso. false se nada carregou (a skin anterior fica). */
@@ -91,19 +97,19 @@ export class SettingsApplier {
     return true;
   }
 
-  private async layOut({ escala, canto }: Settings): Promise<void> {
+  private async layOut({ cor, escala, canto }: Settings): Promise<void> {
     if (this.skin === null) return;
     const alignment = alignmentFor(canto);
     const layout = computeLayout(this.skin.config, this.skin.common, helperSideFor(alignment));
     this.target.setAlignment(alignment);
-    this.target.showSkin(this.skin, layout, escala);
+    this.target.showSkin(this.skin, layout, escala, cor);
     const size = contentSize(layout, escala);
     const resize = !sameSize(this.shown?.size, size);
-    this.shown = { escala, alignment, size };
+    this.shown = { cor, escala, alignment, size };
     if (size.clipped) {
       console.warn("[ClaudePet] O personagem não cabe na janela nesta escala; escolha um tamanho menor.", size);
     }
-    // Soltar o arrasto num canto só vira o lado do balão e dos ajudantes: a janela não precisa mudar.
+    // Trocar a cor ou soltar o arrasto num canto não muda o tamanho: a janela fica como está.
     if (!resize) return;
     try {
       await this.target.resizeWindow(size);

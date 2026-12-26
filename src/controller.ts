@@ -38,10 +38,7 @@ export interface PetActions {
 
 export const FOCUS_FAILED_MESSAGE = "Não achei a janela que está esperando. Volte para ela pela barra de tarefas.";
 export const NOTHING_YET_MESSAGE = "Ainda não recebi nada do Claude Code.";
-/**
- * Cliques na lâmpada dentro deste intervalo são ignorados: o segundo clique de um duplo clique cairia
- * no limite de 500 ms do Rust, que responde "não achei" e geraria um aviso falso.
- */
+/** Depois do clique que apaga a lâmpada, o segundo clique de um duplo clique não vira pulo. */
 export const LAMP_CLICK_COOLDOWN_MS = 600;
 
 const QUIET: BubbleOptions = { sticky: false, announce: false };
@@ -55,7 +52,7 @@ export class PetController {
   private readonly tour = new CatalogTour();
   private tourTimer: number | null = null;
   private readonly throttle: BubbleThrottle;
-  private lampClickBlockedUntil = Number.NEGATIVE_INFINITY;
+  private clickBlockedUntil = Number.NEGATIVE_INFINITY;
 
   constructor(
     private readonly machine: PetMachine,
@@ -89,7 +86,7 @@ export class PetController {
   }
 
   /**
-   * Clique simples: encerra a demonstração do catálogo; com a lâmpada traz a janela;
+   * Clique simples: encerra a demonstração do catálogo; com a lâmpada, apaga-a e traz a janela;
    * dormindo explica que só o duplo clique acorda; senão, pulo e a última mensagem.
    */
   click(): void {
@@ -98,12 +95,10 @@ export class PetController {
       this.restore();
       return;
     }
+    if (this.now() < this.clickBlockedUntil) return;
     const { state } = this.machine.current();
     if (state === "lampada") {
-      const t = this.now();
-      if (t < this.lampClickBlockedUntil) return;
-      this.lampClickBlockedUntil = t + LAMP_CLICK_COOLDOWN_MS;
-      void this.focusWaitingWindow();
+      this.acknowledgeLamp();
       return;
     }
     if (isAsleep(state)) {
@@ -198,16 +193,27 @@ export class PetController {
     this.bubble.show(skipped ? null : plan.message, plan);
   }
 
-  private async focusWaitingWindow(): Promise<void> {
+  private acknowledgeLamp(): void {
+    this.clickBlockedUntil = this.now() + LAMP_CLICK_COOLDOWN_MS;
+    const project = this.machine.waitingProject();
+    const request = canSpeak(this.prefs) ? this.shown.message : null;
+    this.applyMachine(this.machine.acknowledge());
+    void this.focusWaitingWindow(project, request);
+  }
+
+  private async focusWaitingWindow(project: string | null, request: string | null): Promise<void> {
     let found = false;
     try {
-      found = await this.actions.focusWaitingWindow(this.machine.waitingProject());
+      found = await this.actions.focusWaitingWindow(project);
     } catch (error) {
       console.error("[ClaudePet] Falha ao trazer a janela que está esperando", error);
     }
     if (found) return;
-    const lamp = canSpeak(this.prefs) ? this.shown.message : null;
-    this.notice(lamp === null ? FOCUS_FAILED_MESSAGE : `${FOCUS_FAILED_MESSAGE} ${lamp}`, { error: true });
+    // Some sozinho (quem clicou quer o mascote quieto), a menos que outra sessão ainda espere com a lâmpada acesa.
+    const stillWaiting = this.shown.state === "lampada" && canSpeak(this.prefs) ? this.shown.message : null;
+    const detail = stillWaiting ?? request;
+    const message = detail === null ? FOCUS_FAILED_MESSAGE : `${FOCUS_FAILED_MESSAGE} ${detail}`;
+    this.bubble.show(message, { sticky: stillWaiting !== null, announce: !this.prefs.naoPerturbe });
   }
 
   private showCatalogStep(anim: AnimName): void {

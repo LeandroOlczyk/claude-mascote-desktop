@@ -36,7 +36,7 @@ Se não conseguir ligar ao Claude Code, o instalador avisa e termina mesmo assim
 
 ## Usar
 
-- **Um clique** no mascote: ele dá um pulinho e repete a última mensagem. Com a lâmpada acesa (o Claude esperando você), o clique traz para a frente a janela do Claude que está esperando.
+- **Um clique** no mascote: ele dá um pulinho e repete a última mensagem. Com a lâmpada acesa (o Claude esperando você), o clique apaga a lâmpada e traz para a frente a janela do Claude que está esperando. Ela só volta a acender com um pedido novo.
 - **Dois cliques** com ele dormindo: ele acorda.
 - **Arrastar**: segure o mascote e solte onde quiser. Perto de um canto da tela, ele gruda.
 - **Botão direito** no mascote (ou no ícone dele, perto do relógio): abre o menu.
@@ -44,6 +44,7 @@ Se não conseguir ligar ao Claude Code, o instalador avisa e termina mesmo assim
 Itens do menu:
 
 - **Personagem**: troca o mascote.
+- **Cor**: muda a cor do mascote (terracota, azul, verde, lilás ou rosa). Boa para diferenciar dois computadores.
 - **Tamanho**: aumenta ou diminui.
 - **Canto**: escolhe o canto da tela.
 - **Minutos até dormir**: quanto tempo parado até ele dormir.

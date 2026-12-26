@@ -15,6 +15,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::autostart::{self, RegistryRunEntry};
+use crate::color::BodyColor;
 use crate::config::{self, Change, Settings, SCALES};
 use crate::server::ServerStatus;
 use crate::skins::Roots;
@@ -33,6 +34,7 @@ const ID_BUBBLE: &str = "balao";
 const ID_DND: &str = "nao-perturbe";
 const ID_AUTOSTART: &str = "iniciar-com-windows";
 const PREFIX_CHARACTER: &str = "personagem:";
+const PREFIX_COLOR: &str = "cor:";
 const PREFIX_SCALE: &str = "escala:";
 const PREFIX_CORNER: &str = "canto:";
 const PREFIX_SLEEP: &str = "dormir:";
@@ -53,6 +55,7 @@ type SetupResult = Result<(), Box<dyn std::error::Error>>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuAction {
     Character(String),
+    Color(BodyColor),
     Scale(u8),
     Corner(Corner),
     SleepMinutes(u8),
@@ -70,6 +73,7 @@ impl MenuAction {
     pub fn change(&self, current: &Settings) -> Option<Change> {
         Some(match self {
             MenuAction::Character(name) => Change::Character(name.clone()),
+            MenuAction::Color(color) => Change::Color(*color),
             MenuAction::Scale(scale) => Change::Scale(*scale),
             MenuAction::Corner(corner) => Change::Corner(*corner),
             MenuAction::SleepMinutes(minutes) => Change::SleepMinutes(*minutes),
@@ -94,6 +98,8 @@ pub fn parse_menu_id(id: &str) -> Option<MenuAction> {
         _ => {
             if let Some(name) = id.strip_prefix(PREFIX_CHARACTER) {
                 skins::is_valid_name(name).then(|| MenuAction::Character(name.to_owned()))
+            } else if let Some(key) = id.strip_prefix(PREFIX_COLOR) {
+                BodyColor::from_key(key).map(MenuAction::Color)
             } else if let Some(value) = id.strip_prefix(PREFIX_SCALE) {
                 number(value)
                     .and_then(config::valid_scale)
@@ -156,6 +162,7 @@ static REINSTALLING: OneAtATime = OneAtATime(AtomicBool::new(false));
 pub struct TrayMenu {
     pub menu: Menu<Wry>,
     characters: Vec<(String, CheckMenuItem<Wry>)>,
+    colors: Vec<(BodyColor, CheckMenuItem<Wry>)>,
     scales: Vec<(u8, CheckMenuItem<Wry>)>,
     corners: Vec<(Corner, CheckMenuItem<Wry>)>,
     sleep: Vec<(u8, CheckMenuItem<Wry>)>,
@@ -194,6 +201,12 @@ impl TrayMenu {
                 .map(|item| (character.name.clone(), item))
             })
             .collect::<tauri::Result<Vec<_>>>()?;
+        let colors = BodyColor::ALL
+            .iter()
+            .map(|&c| {
+                check_item(app, format!("{PREFIX_COLOR}{}", c.key()), c.label()).map(|i| (c, i))
+            })
+            .collect::<tauri::Result<Vec<_>>>()?;
         let scales = SCALES
             .iter()
             .map(|&n| {
@@ -227,6 +240,7 @@ impl TrayMenu {
             app,
             &[
                 &character_menu,
+                &submenu(app, "Cor", &colors)?,
                 &submenu(app, "Tamanho", &scales)?,
                 &submenu(app, "Canto", &corners)?,
                 &submenu(app, "Minutos até dormir", &sleep)?,
@@ -256,6 +270,7 @@ impl TrayMenu {
         Ok(Self {
             menu,
             characters,
+            colors,
             scales,
             corners,
             sleep,
@@ -270,6 +285,9 @@ impl TrayMenu {
     fn sync(&self, settings: &Settings, user_hidden: bool) -> tauri::Result<()> {
         for (name, item) in &self.characters {
             item.set_checked(*name == settings.personagem)?;
+        }
+        for (color, item) in &self.colors {
+            item.set_checked(*color == settings.cor)?;
         }
         for (scale, item) in &self.scales {
             item.set_checked(*scale == settings.escala)?;
@@ -573,6 +591,11 @@ mod tests {
         );
         assert_eq!(parse_menu_id("personagem:_comum"), None);
         assert_eq!(parse_menu_id("personagem:../x"), None);
+        assert_eq!(
+            parse_menu_id("cor:azul"),
+            Some(MenuAction::Color(BodyColor::Blue))
+        );
+        assert_eq!(parse_menu_id("cor:dourado"), None);
         assert_eq!(parse_menu_id("escala:4"), Some(MenuAction::Scale(4)));
         assert_eq!(parse_menu_id("escala:5"), None);
         assert_eq!(parse_menu_id("escala:x"), None);
@@ -596,6 +619,9 @@ mod tests {
         for n in SLEEP_OPTIONS {
             assert!(parse_menu_id(&format!("{PREFIX_SLEEP}{n}")).is_some());
         }
+        for color in BodyColor::ALL {
+            assert!(parse_menu_id(&format!("{PREFIX_COLOR}{}", color.key())).is_some());
+        }
         for corner in Corner::ALL {
             assert!(parse_menu_id(&format!("{PREFIX_CORNER}{}", corner.key())).is_some());
         }
@@ -615,6 +641,10 @@ mod tests {
         assert_eq!(
             MenuAction::Corner(Corner::TopRight).change(&settings),
             Some(Change::Corner(Corner::TopRight))
+        );
+        assert_eq!(
+            MenuAction::Color(BodyColor::Green).change(&settings),
+            Some(Change::Color(BodyColor::Green))
         );
         assert_eq!(
             MenuAction::Scale(2).change(&settings),

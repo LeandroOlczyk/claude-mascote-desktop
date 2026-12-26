@@ -1,13 +1,16 @@
 // Toca as tags do Aseprite num canvas: o corpo, os objetos de `_comum` e os ajudantes.
 // O canvas tem o tamanho do layout em pixels da skin; o CSS o amplia na escala, com image-rendering: pixelated.
 // A lógica de "qual quadro e quando" fica em FramePlayer (sem DOM): um único
-// setTimeout pendente por vez, e nenhum quando não há o que animar.
+// setTimeout pendente por vez, e nenhum quando não há o que animar. O PropTransition usa mais um, só
+// enquanto o notebook abre ou fecha.
 
 import { buildMasks, type FrameMask } from "./hitmask";
 import type { Point } from "./json";
 import { bodyPixel, type PetLayout } from "./layout";
-import { anchorPoint, HELPERS_ANIM, objectRect } from "./overlays";
-import { framesFor, type LoadedSkin, type SheetFrame } from "./skin";
+import { anchorPoint, HELPERS_ANIM, objectRect, type OverlayObject } from "./overlays";
+import { type BodyColor, ORIGINAL_COLOR, recolor } from "./palette";
+import { type OpeningProp, PropTransition } from "./propTransition";
+import { type CommonObjects, framesFor, type LoadedSkin, type SheetFrame } from "./skin";
 import type { AnimName } from "./stateMachine";
 
 export interface Scheduler {
@@ -104,34 +107,65 @@ export class FramePlayer {
   }
 }
 
-
 export const browserScheduler: Scheduler = {
   setTimeout: (callback, ms) => window.setTimeout(callback, ms),
   clearTimeout: (handle) => window.clearTimeout(handle),
 };
 
+/** Os pixels de uma imagem, com o canvas em que ela foi copiada. Lança se o WebView não deixar ler. */
+function readPixels(image: HTMLImageElement): { ctx: CanvasRenderingContext2D; pixels: ImageData } {
+  const { naturalWidth: width, naturalHeight: height } = image;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (ctx === null) throw new Error("Este WebView não oferece canvas 2D.");
+  ctx.drawImage(image, 0, 0);
+  return { ctx, pixels: ctx.getImageData(0, 0, width, height) };
+}
+
+/** A imagem na cor escolhida; se não der para pintar, a original. */
+function paint(image: HTMLImageElement, color: BodyColor): CanvasImageSource {
+  if (color === ORIGINAL_COLOR) return image;
+  try {
+    const { ctx, pixels } = readPixels(image);
+    recolor(pixels.data, color);
+    ctx.putImageData(pixels, 0, 0);
+    return ctx.canvas;
+  } catch (error) {
+    console.error(`[ClaudePet] Não consegui pintar o mascote de ${color}; ficou a cor original.`, error);
+    return image;
+  }
+}
+
 /** Lê a planilha uma vez e monta a máscara de cada quadro. null se o WebView não deixar ler os pixels. */
 function readMasks(skin: LoadedSkin): Map<SheetFrame, FrameMask> | null {
   try {
-    const { naturalWidth: width, naturalHeight: height } = skin.image;
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (ctx === null) throw new Error("Este WebView não oferece canvas 2D.");
-    ctx.drawImage(skin.image, 0, 0);
-    return buildMasks(ctx.getImageData(0, 0, width, height).data, width, skin.animations);
+    const { data, width } = readPixels(skin.image).pixels;
+    return buildMasks(data, width, skin.animations);
   } catch (error) {
     console.error("[ClaudePet] Não consegui montar a máscara de cliques; o clique vale no quadro inteiro.", error);
     return null;
   }
 }
 
-/** Uma skin pronta para tocar: layout, escala, máscaras e o player dela. */
+/** O objeto da animação que abre e fecha aos poucos, com os quadros da abertura; null se ela não tem nenhum. */
+function openingProp(common: CommonObjects | null, anim: AnimName): OpeningProp | null {
+  for (const object of common?.table.get(anim) ?? []) {
+    const frames = object.abertura === undefined ? undefined : common?.animations.get(object.abertura);
+    if (frames !== undefined) return { object, frames };
+  }
+  return null;
+}
+
+/** Uma skin pronta para tocar: layout, escala, imagens na cor escolhida, máscaras e o player dela. */
 interface Stage {
   skin: LoadedSkin;
   layout: PetLayout;
   scale: number;
+  color: BodyColor;
+  bodyImage: CanvasImageSource;
+  objectsImage: CanvasImageSource | null;
   masks: Map<SheetFrame, FrameMask> | null;
   player: FramePlayer;
 }
@@ -152,6 +186,7 @@ export class Sprite {
   private drawn: DrawnFrame | null = null;
   private reducedMotion = false;
   private frameListener: (() => void) | null = null;
+  private readonly prop = new PropTransition(browserScheduler, () => this.redraw());
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext("2d");
@@ -159,8 +194,8 @@ export class Sprite {
     this.ctx = ctx;
   }
 
-  /** Troca a skin, o layout ou a escala sem recarregar a página, e retoma a animação pedida. */
-  setSkin(skin: LoadedSkin, layout: PetLayout, scale: number): void {
+  /** Troca a skin, o layout, a escala ou a cor sem recarregar a página, e retoma a animação pedida. */
+  setSkin(skin: LoadedSkin, layout: PetLayout, scale: number, color: BodyColor): void {
     const previous = this.stage;
     previous?.player.dispose();
     this.canvas.width = layout.width;
@@ -172,10 +207,16 @@ export class Sprite {
 
     const player = new FramePlayer((frame, index) => this.draw(frame, index), browserScheduler, 1000 / skin.config.fps);
     player.setReducedMotion(this.reducedMotion);
-    const masks = previous !== null && previous.skin === skin ? previous.masks : readMasks(skin);
-    this.stage = { skin, layout, scale, masks, player };
+    const sameSkin = previous !== null && previous.skin === skin;
+    const masks = sameSkin ? previous.masks : readMasks(skin);
+    const images =
+      sameSkin && previous.color === color
+        ? { bodyImage: previous.bodyImage, objectsImage: previous.objectsImage }
+        : { bodyImage: paint(skin.image, color), objectsImage: skin.common && paint(skin.common.image, color) };
+    this.stage = { skin, layout, scale, color, ...images, masks, player };
     this.drawn = null;
     this.introActive = false;
+    this.prop.show(openingProp(skin.common, this.loopAnim), true);
     this.play(this.loopAnim);
   }
 
@@ -198,7 +239,7 @@ export class Sprite {
     if (this.stage === null) return;
     const { tag, frames } = framesFor(this.stage.skin, intro);
     this.introActive = true;
-    this.shownAnim = intro;
+    this.enter(this.stage, intro);
     this.stage.player.once(tag, frames, () => {
       this.introActive = false;
       this.startLoop(this.loopAnim);
@@ -213,7 +254,11 @@ export class Sprite {
 
   setReducedMotion(reduced: boolean): void {
     this.reducedMotion = reduced;
-    this.stage?.player.setReducedMotion(reduced);
+    if (this.stage === null) return;
+    this.stage.player.setReducedMotion(reduced);
+    if (!reduced) return;
+    this.prop.show(openingProp(this.stage.skin.common, this.shownAnim), true); // conclui uma transição pela metade
+    this.redraw();
   }
 
   /** Chamado a cada quadro desenhado (o clique por pixel refaz o teste aqui). */
@@ -250,10 +295,16 @@ export class Sprite {
 
   private startLoop(anim: AnimName): void {
     if (this.stage === null) return;
-    this.shownAnim = anim;
+    this.enter(this.stage, anim);
     const { tag, frames } = framesFor(this.stage.skin, anim);
     this.stage.player.loop(tag, frames);
     this.redraw();
+  }
+
+  /** A animação lógica que entra em cena. No arrasto e com movimento reduzido, o notebook não faz transição. */
+  private enter(stage: Stage, anim: AnimName): void {
+    this.shownAnim = anim;
+    this.prop.show(openingProp(stage.skin.common, anim), this.reducedMotion || anim === "pendurado");
   }
 
   /** Redesenha o quadro atual: trocar de animação lógica pode mudar os objetos sem mudar de tag. */
@@ -264,34 +315,42 @@ export class Sprite {
   private draw(frame: SheetFrame, index: number): void {
     const stage = this.stage;
     if (stage === null) return;
-    const { skin, layout } = stage;
+    const { layout } = stage;
     this.ctx.clearRect(0, 0, layout.width, layout.height);
     if (this.shownAnim === HELPERS_ANIM) this.drawHelpers(stage, index);
-    this.ctx.drawImage(skin.image, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
+    this.ctx.drawImage(stage.bodyImage, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
     this.drawObjects(stage, index);
     this.drawn = { frame, index };
     this.frameListener?.();
   }
 
-  private drawObjects({ skin, layout }: Stage, index: number): void {
-    const common = skin.common;
+  private drawObjects(stage: Stage, index: number): void {
+    const common = stage.skin.common;
     if (common === null) return;
+    // Abrindo, o quadro da abertura fica no lugar do objeto; fechando, fica por baixo dos objetos da animação nova.
+    const moving = this.prop.current();
+    if (moving !== null) this.drawObject(stage, moving.object, moving.frame);
     for (const object of common.table.get(this.shownAnim) ?? []) {
+      if (moving !== null && object.abertura !== undefined) continue;
       const frames = common.animations.get(object.tag);
       const frame = frames?.[index % (frames.length || 1)];
-      if (frame === undefined) continue;
-      const rect = objectRect(anchorPoint(skin.config, object.ponto), object.deslocamento, { w: frame.w, h: frame.h });
-      this.ctx.drawImage(common.image, frame.x, frame.y, frame.w, frame.h, layout.body[0] + rect.x, layout.body[1] + rect.y, frame.w, frame.h);
+      if (frame !== undefined) this.drawObject(stage, object, frame);
     }
   }
 
+  private drawObject({ skin, layout, objectsImage }: Stage, object: OverlayObject, frame: SheetFrame): void {
+    if (objectsImage === null) return;
+    const rect = objectRect(anchorPoint(skin.config, object.ponto), object.deslocamento, { w: frame.w, h: frame.h });
+    this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, layout.body[0] + rect.x, layout.body[1] + rect.y, frame.w, frame.h);
+  }
+
   /** Cópias do corpo em metade da escala (a tag de `trabalhando`), cada uma meio quadro adiante. */
-  private drawHelpers({ skin, layout }: Stage, index: number): void {
+  private drawHelpers({ skin, layout, bodyImage }: Stage, index: number): void {
     const { frames } = framesFor(skin, "trabalhando");
     layout.helperSlots.forEach((slot, slotIndex) => {
       const frame = frames[(index + slotIndex) % frames.length];
       if (frame === undefined) return;
-      this.ctx.drawImage(skin.image, frame.x, frame.y, frame.w, frame.h, slot.x, slot.y, slot.w, slot.h);
+      this.ctx.drawImage(bodyImage, frame.x, frame.y, frame.w, frame.h, slot.x, slot.y, slot.w, slot.h);
     });
   }
 }

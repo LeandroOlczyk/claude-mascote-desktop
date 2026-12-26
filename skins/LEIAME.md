@@ -36,6 +36,10 @@ Uma skin é uma pasta com três arquivos. Para instalar, copie a pasta para `%AP
 - Os dois pontos são `[x, y]` em pixels do quadro, a partir do canto superior esquerdo, e precisam estar dentro do quadro.
 - `tags`: animação lógica → nome da tag no Aseprite.
 
+## Cores
+
+O menu **Cor** troca dois tons exatos da arte pelos da cor escolhida: `#D97757` (corpo) e `#B5573A` (sombra). Se quiser que a sua skin acompanhe o menu, use esses dois tons no corpo; com outras cores, ela fica sempre como você desenhou (só os detalhes laranja dos objetos mudam).
+
 ## Exportar do Aseprite
 
 `File > Export Sprite Sheet`, aba Layout: *Sheet Type* qualquer; aba Output: marque **JSON Data** com formato **Array**, **Meta: Tags** e salve como `sheet.json`; o PNG deve se chamar `sheet.png` (o nome em `meta.image` é ignorado). Cada animação é uma tag, e a `duration` de cada quadro (em ms) vale. Quadros parados com duração longa (500 a 1500 ms) gastam menos CPU. Tags com 4 a 8 quadros ficam bem.
@@ -53,7 +57,9 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 | Animação | Quando | Se faltar, usa |
 |---|---|---|
 | pensando, martelando, escrevendo, investigando, internet, ajudantes, organizando | prompt, Bash (**martelando é o Bash**), Edit/Write (escrevendo), Read/Grep (investigando), web, subagentes, compactação | trabalhando |
-| tropeco, erro, susto | falha de ferramenta, falha do Claude, interrupção | alerta |
+| acender | quando o Claude passa a precisar de você, antes de `alerta` | alerta |
+| tropeco, erro, susto | três falhas de ferramenta seguidas, falha do Claude, interrupção | alerta |
+| sorrir | fim de uma resposta curta (`feliz`, com confete, fica para as de 1 minuto ou mais) | feliz |
 | acenar, tchau | início e fim da sessão | feliz |
 | espreguicar, olhar_esquerda, olhar_direita | acordar; cursor perto, de um lado | ocioso |
 | pendurado | enquanto o usuário arrasta o mascote | susto |
@@ -63,8 +69,9 @@ As outras são opcionais. Quando faltam, o mascote usa a mais próxima:
 
 Terminal (martelando, o Bash), editor (escrevendo, trabalhando, pensando e ajudantes), lupa, antena, papéis, lâmpada, "Zzz", confete, fumaça, nuvem e exclamação são desenhados uma vez em `skins/_comum` e valem para todas as skins. O desenho do **corpo não deve conter esses objetos**: a lâmpada aparece sobre a `cabeca`; lupa e papéis, na `mao`; o notebook do terminal e do editor é posicionado pela `mao`, mas fica à frente do corpo. Os ajudantes são cópias do corpo (tag de `trabalhando`) em metade da escala.
 
-- `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 2 a 6 quadros de no máximo 24×24 (cada objeto pode ter o seu tamanho).
+- `_comum/sheet.png` + `sheet.json` (Aseprite): uma tag por objeto, 1 a 6 quadros de no máximo 24×24 (cada objeto pode ter o seu tamanho).
 - `_comum/objetos.json`: `{ "<animação lógica>": [ { "tag": "terminal", "ponto": "mao", "deslocamento": [dx, dy] } ] }`, com `ponto` igual a `"cabeca"` ou `"mao"`.
+- `"abertura": "<tag>"` (opcional): quadros, do mesmo tamanho do objeto, que tocam quando ele entra em cena e, ao contrário, quando sai. É como o notebook abre e fecha; objetos com a mesma abertura trocam entre si sem fechar.
 - Convenção: a âncora do objeto é o **centro da base do quadro do objeto** (`x = largura / 2`, `y = altura`). Ela fica em `ponto + deslocamento`, em pixels da skin antes da escala, relativos ao canto superior esquerdo do quadro do corpo. Mantenha os objetos dentro do quadro do corpo.
 
 ## Testar

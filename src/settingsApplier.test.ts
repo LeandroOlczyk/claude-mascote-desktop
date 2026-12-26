@@ -20,7 +20,7 @@ const skinNamed = (nome: string): LoadedSkin => ({
 
 interface Log {
   loaded: string[];
-  shown: { nome: string; layout: PetLayout; scale: number }[];
+  shown: { nome: string; layout: PetLayout; scale: number; color: string }[];
   alignments: Alignment[];
   sizes: ContentSize[];
   notices: { message: string; error: boolean }[];
@@ -44,7 +44,7 @@ beforeEach(() => {
       log.loaded.push(nome);
       return failing.has(nome) ? Promise.reject(new Error(`sem ${nome}`)) : Promise.resolve(skinNamed(nome));
     },
-    showSkin: (skin, layout, scale) => log.shown.push({ nome: skin.config.nome, layout, scale }),
+    showSkin: (skin, layout, scale, color) => log.shown.push({ nome: skin.config.nome, layout, scale, color }),
     setAlignment: (alignment) => log.alignments.push(alignment),
     resizeWindow: (size) => {
       log.sizes.push(size);
@@ -78,6 +78,15 @@ describe("SettingsApplier", () => {
     expect(log.loaded).toEqual(["claude"]);
     expect(log.shown.map((shown) => shown.scale)).toEqual([2, 4]);
     expect(log.sizes[1]?.width).toBeGreaterThan(log.sizes[0]?.width ?? Number.POSITIVE_INFINITY);
+  });
+
+  it("trocar a cor redesenha na hora, sem recarregar a skin nem redimensionar a janela", async () => {
+    await applier.apply(settings());
+    await applier.apply(settings({ cor: "azul" }));
+    await applier.apply(settings({ cor: "azul" }));
+    expect(log.loaded).toEqual(["claude"]);
+    expect(log.shown.map((shown) => shown.color)).toEqual(["terracota", "azul"]);
+    expect(log.sizes).toHaveLength(1);
   });
 
   it("trocar o canto refaz o layout (os ajudantes mudam de lado)", async () => {

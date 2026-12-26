@@ -7,6 +7,7 @@ import {
   isPointerPayload,
   parseSettings,
 } from "./contracts";
+import { BODY_COLORS } from "./palette";
 
 describe("parseSettings", () => {
   it("aceita o contrato do Rust", () => {
@@ -16,6 +17,10 @@ describe("parseSettings", () => {
       escala: 4,
       minutosParaDormir: 30,
     });
+  });
+
+  it.each(BODY_COLORS)("aceita a cor %s", (cor) => {
+    expect(parseSettings({ ...DEFAULT_SETTINGS, cor }).cor).toBe(cor);
   });
 
   it("canto null (posição livre) vale; ausente também", () => {
@@ -28,6 +33,8 @@ describe("parseSettings", () => {
     ["não é objeto", "x", /configurações/],
     ["personagem com caminho", { ...DEFAULT_SETTINGS, personagem: "../claude" }, /personagem/],
     ["personagem vazio", { ...DEFAULT_SETTINGS, personagem: "" }, /personagem/],
+    ["cor desconhecida", { ...DEFAULT_SETTINGS, cor: "dourado" }, /cor/],
+    ["cor ausente", { ...DEFAULT_SETTINGS, cor: undefined }, /cor/],
     ["escala fracionária", { ...DEFAULT_SETTINGS, escala: 2.5 }, /escala/],
     ["escala enorme", { ...DEFAULT_SETTINGS, escala: 50 }, /escala/],
     ["canto desconhecido", { ...DEFAULT_SETTINGS, canto: "centro" }, /canto/],

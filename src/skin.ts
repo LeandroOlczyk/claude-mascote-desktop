@@ -21,10 +21,12 @@ const FALLBACK: Readonly<Partial<Record<AnimName, AnimName>>> = {
   internet: "trabalhando",
   ajudantes: "trabalhando",
   organizando: "trabalhando",
+  acender: "alerta",
   tropeco: "alerta",
   erro: "alerta",
   susto: "alerta",
   pendurado: "susto",
+  sorrir: "feliz",
   acenar: "feliz",
   tchau: "feliz",
   espreguicar: "ocioso",
@@ -268,7 +270,7 @@ function parseCommon(payload: CommonPayload): ParsedCommon {
   const animations = parseSheet(payload.atlas);
   const table = parseOverlayTable(payload.objetos);
   for (const [anim, objects] of table) {
-    for (const { tag } of objects) {
+    for (const tag of objects.flatMap((object) => [object.tag, object.abertura ?? object.tag])) {
       if (!animations.has(tag)) {
         throw new Error(`_comum: objetos.json usa a tag "${tag}" (animação "${anim}"), que não existe no sheet.json.`);
       }

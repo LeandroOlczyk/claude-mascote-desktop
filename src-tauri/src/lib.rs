@@ -11,6 +11,7 @@ compile_error!("O ClaudePet v1 só roda no Windows.");
 mod app_log;
 mod autostart;
 mod backups;
+mod color;
 mod config;
 mod focus;
 mod fs_atomic;

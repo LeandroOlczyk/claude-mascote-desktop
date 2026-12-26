@@ -58,6 +58,10 @@ FunctionEnd
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; O Windows guarda os ícones em cache: sem este aviso (SHCNE_ASSOCCHANGED), o atalho pode continuar
+  ; com o desenho da versão anterior.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+
   ; Hooks do Claude Code. Sem --port: o exe usa a porta do config.json, ou 47823.
   DetailPrint "Ligando o mascote ao Claude Code..."
   ClearErrors

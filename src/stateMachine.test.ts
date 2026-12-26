@@ -20,6 +20,10 @@ const advance = (ms: number): void => {
   clock += ms;
 };
 
+/** Falhas de ferramenta seguidas: o que cada uma muda na tela. */
+const fail = (times: number): (Output | null)[] =>
+  Array.from({ length: times }, () => machine.handle(ev("PostToolUseFailure")));
+
 function ev(event: string, extra: Partial<ClaudeEvent> = {}): ClaudeEvent {
   return {
     sessionId: "s1",
@@ -65,23 +69,23 @@ describe("tabela de eventos", () => {
     ["PreToolUse", { toolName: "Foo" }, "trabalhando", "trabalhando", null, "Usando Foo"],
     ["PreToolUse", { toolName: "constructor" }, "trabalhando", "trabalhando", null, "Usando constructor"],
     ["SubagentStart", {}, "trabalhando", "ajudantes", null, "Chamando ajudantes"],
-    ["PermissionRequest", { toolName: "Bash", detail: "rm -rf x" }, "lampada", "alerta", null, "Preciso da sua aprovação para rodar rm -rf x"],
-    ["PermissionRequest", { toolName: "Bash" }, "lampada", "alerta", null, "Preciso da sua aprovação para usar Bash"],
-    ["PermissionRequest", { toolName: "Edit", detail: "a.ts" }, "lampada", "alerta", null, "Preciso da sua aprovação para editar a.ts"],
-    ["PermissionRequest", { toolName: "Write", detail: "a.ts" }, "lampada", "alerta", null, "Preciso da sua aprovação para editar a.ts"],
-    ["PermissionRequest", { toolName: "MultiEdit", detail: "a.ts" }, "lampada", "alerta", null, "Preciso da sua aprovação para editar a.ts"],
-    ["PermissionRequest", { toolName: "NotebookEdit", detail: "n" }, "lampada", "alerta", null, "Preciso da sua aprovação para editar n"],
-    ["PermissionRequest", { toolName: "WebFetch", detail: "http://x" }, "lampada", "alerta", null, "Preciso da sua aprovação para acessar http://x"],
-    ["PermissionRequest", { toolName: "WebSearch", detail: "tauri" }, "lampada", "alerta", null, "Preciso da sua aprovação para acessar tauri"],
-    ["PermissionRequest", { toolName: "Foo", detail: "x" }, "lampada", "alerta", null, "Preciso da sua aprovação para usar Foo"],
-    ["PermissionRequest", {}, "lampada", "alerta", null, "Preciso da sua aprovação para continuar"],
-    ["Notification", { notificationType: null, detail: "Look here" }, "lampada", "alerta", null, "Estou esperando você"],
-    ["Notification", { notificationType: "permission_prompt", detail: "Claude needs permission" }, "lampada", "alerta", null, "Preciso da sua aprovação"],
-    ["Notification", { notificationType: "idle_prompt" }, "lampada", "alerta", null, "Estou esperando sua resposta"],
-    ["Notification", { notificationType: "agent_needs_input" }, "lampada", "alerta", null, "Preciso de uma informação sua"],
-    ["Notification", { notificationType: "elicitation_dialog" }, "lampada", "alerta", null, "Tenho uma pergunta para você"],
+    ["PermissionRequest", { toolName: "Bash", detail: "rm -rf x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para rodar rm -rf x"],
+    ["PermissionRequest", { toolName: "Bash" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para usar Bash"],
+    ["PermissionRequest", { toolName: "Edit", detail: "a.ts" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar a.ts"],
+    ["PermissionRequest", { toolName: "Write", detail: "a.ts" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar a.ts"],
+    ["PermissionRequest", { toolName: "MultiEdit", detail: "a.ts" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar a.ts"],
+    ["PermissionRequest", { toolName: "NotebookEdit", detail: "n" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para editar n"],
+    ["PermissionRequest", { toolName: "WebFetch", detail: "http://x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para acessar http://x"],
+    ["PermissionRequest", { toolName: "WebSearch", detail: "tauri" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para acessar tauri"],
+    ["PermissionRequest", { toolName: "Foo", detail: "x" }, "lampada", "alerta", "acender", "Preciso da sua aprovação para usar Foo"],
+    ["PermissionRequest", {}, "lampada", "alerta", "acender", "Preciso da sua aprovação para continuar"],
+    ["Notification", { notificationType: null, detail: "Look here" }, "lampada", "alerta", "acender", "Estou esperando você"],
+    ["Notification", { notificationType: "permission_prompt", detail: "Claude needs permission" }, "lampada", "alerta", "acender", "Preciso da sua aprovação"],
+    ["Notification", { notificationType: "idle_prompt" }, "lampada", "alerta", "acender", "Estou esperando sua resposta"],
+    ["Notification", { notificationType: "agent_needs_input" }, "lampada", "alerta", "acender", "Preciso de uma informação sua"],
+    ["Notification", { notificationType: "elicitation_dialog" }, "lampada", "alerta", "acender", "Tenho uma pergunta para você"],
     ["PreCompact", {}, "trabalhando", "organizando", null, "Organizando a memória..."],
-    ["Stop", {}, "comemorando", "feliz", null, "Pronto!"],
+    ["Stop", {}, "comemorando", "sorrir", null, "Pronto!"],
     ["StopFailure", { detail: "limite" }, "erro", "erro", null, "Deu erro: limite"],
     ["Interrupt", {}, "ocioso", "ocioso", "susto", "Opa!"],
   ];
@@ -90,8 +94,10 @@ describe("tabela de eventos", () => {
     expect(send(event, extra)).toEqual({ state, anim, intro, message });
   });
 
-  it("PostToolUseFailure: trabalhando, mantém a animação, tropeço e soma erro", () => {
+  it("uma ou duas falhas seguidas não mudam nada; a terceira tropeça e mantém a animação", () => {
     send("PreToolUse", { toolName: "Bash", detail: "npm test" });
+    expect(machine.handle(ev("PostToolUseFailure", { detail: "exit 1" }))).toBeNull();
+    expect(machine.handle(ev("PostToolUseFailure", { detail: "exit 1" }))).toBeNull();
     const out = send("PostToolUseFailure", { detail: "exit 1" });
     expect(out).toEqual({
       state: "trabalhando",
@@ -103,6 +109,85 @@ describe("tabela de eventos", () => {
 
   it("PostToolUseFailure sem animação anterior usa trabalhando", () => {
     expect(send("PostToolUseFailure").anim).toBe("trabalhando");
+  });
+
+  it("uma ferramenta que dá certo zera a contagem de falhas", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    fail(2);
+    machine.handle(ev("PostToolUse"));
+    expect(fail(2)).toEqual([null, null]);
+    expect(fail(1)).toMatchObject([{ intro: "tropeco" }]);
+  });
+
+  it("o fim do turno zera a contagem de falhas; um comando novo, não", () => {
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    fail(2);
+    send("Stop");
+    send("UserPromptSubmit");
+    fail(1);
+    send("PreToolUse", { toolName: "Bash", detail: "pwd" });
+    fail(1);
+    expect(fail(1)).toMatchObject([{ intro: "tropeco" }]);
+  });
+
+  it("falha depois da lâmpada volta ao trabalho sem repetir o pedido no balão", () => {
+    send("PermissionRequest", { toolName: "Bash", detail: "rm x" });
+    expect(send("PostToolUseFailure")).toMatchObject({ state: "trabalhando", intro: null, message: null });
+  });
+
+  it.each([
+    [MINUTE - 1, "sorrir"],
+    [MINUTE, "feliz"],
+  ])("turno de %i ms termina em %s", (duration, anim) => {
+    send("UserPromptSubmit");
+    advance(duration / 2);
+    send("PreToolUse", { toolName: "Bash", detail: "ls" });
+    advance(duration / 2);
+    expect(send("Stop")).toMatchObject({ state: "comemorando", anim });
+  });
+
+  it("a duração conta a partir do pedido, não do aviso de espera que veio antes dele", () => {
+    send("UserPromptSubmit");
+    advance(5 * MINUTE);
+    send("Stop");
+    advance(10 * MINUTE);
+    send("Notification", { notificationType: "idle_prompt" });
+    advance(10 * MINUTE);
+    send("UserPromptSubmit");
+    advance(5_000);
+    expect(send("Stop")).toMatchObject({ anim: "sorrir" });
+  });
+
+  it.each<[string, () => void]>([
+    ["sem o fim registrado", () => {}],
+    ["com uma ferramenta de segundo plano depois do fim", () => {
+      send("Stop");
+      advance(5_000);
+      send("PostToolUse");
+    }],
+  ])("um turno %s não conta tempo nem falhas para o pedido seguinte", (_name, finish) => {
+    send("UserPromptSubmit");
+    fail(2);
+    finish();
+    advance(10 * MINUTE);
+    machine.handle(ev("UserPromptSubmit"));
+    expect(fail(2)).toEqual([null, null]);
+    advance(2_000);
+    expect(send("Stop")).toMatchObject({ anim: "sorrir" });
+  });
+
+  it("a primeira falha em pensando não troca a animação", () => {
+    send("UserPromptSubmit");
+    expect(fail(1)).toEqual([null]);
+    expect(machine.current()).toMatchObject({ state: "pensando" });
+  });
+
+  it("um pedido de permissão no meio não reinicia a duração", () => {
+    send("UserPromptSubmit");
+    advance(MINUTE);
+    send("PermissionRequest", { toolName: "Bash", detail: "ls" });
+    send("PostToolUse");
+    expect(send("Stop")).toMatchObject({ anim: "feliz" });
   });
 
   it("SubagentStop mantém a mensagem", () => {
@@ -126,8 +211,8 @@ describe("tabela de eventos", () => {
     send("PreToolUse", { toolName: "Bash", detail: "ls" });
     expect(machine.handle(ev("PreToolUse", { toolName: "Bash", detail: "ls" }))).toBeNull();
     expect(machine.handle(ev("PreToolUse", { toolName: "Bash", detail: "pwd" }))).not.toBeNull();
-    send("PostToolUseFailure");
-    expect(machine.handle(ev("PostToolUseFailure"))).toMatchObject({ intro: "tropeco" });
+    send("Interrupt");
+    expect(machine.handle(ev("Interrupt"))).toMatchObject({ intro: "susto" });
   });
 
   it("SubagentStop sem mudança na exibição devolve null", () => {
@@ -330,7 +415,8 @@ describe("timers", () => {
   it("um pedido novo depois do SessionEnd vale na hora", () => {
     send("SessionEnd");
     send("UserPromptSubmit");
-    expect(send("PostToolUseFailure")).toMatchObject({ state: "trabalhando" });
+    // Contadas, e não descartadas como atrasadas: a terceira tropeça.
+    expect(fail(3)).toMatchObject([null, null, { intro: "tropeco" }]);
   });
 
   it("dormindo, um pedido acorda o mascote mesmo em sessão que ele não conhece", () => {
@@ -575,6 +661,82 @@ describe("minutos até dormir configuráveis", () => {
 
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])("rejeita %s", (minutes) => {
     expect(() => machine.setSleepMinutes(minutes)).toThrow(RangeError);
+  });
+});
+
+describe("clique na lâmpada (acknowledge)", () => {
+  const ask = () => send("PermissionRequest", { toolName: "Bash", detail: "rm x" });
+
+  it("apaga a lâmpada e fica parado, sem dormir na hora, mesmo após muito tempo acesa", () => {
+    ask();
+    advance(20 * MINUTE);
+    expect(machine.acknowledge()).toEqual({ state: "ocioso", anim: "ocioso", intro: null, message: null });
+    expect(machine.tick()).toBeNull();
+    advance(SLEEP);
+    expect(machine.tick()).toMatchObject({ state: "dormindo" });
+  });
+
+  it("a notificação repetida do mesmo pedido não a acende de novo", () => {
+    ask();
+    machine.acknowledge();
+    expect(machine.handle(ev("Notification", { notificationType: "permission_prompt" }))).toBeNull();
+    expect(machine.current().state).toBe("ocioso");
+  });
+
+  it("uma pergunta nova, que só vem por notificação, a acende de novo", () => {
+    const question = { notificationType: "elicitation_dialog" };
+    send("Notification", question);
+    machine.acknowledge();
+    expect(send("Notification", question)).toMatchObject({ state: "lampada" });
+  });
+
+  it.each(["SessionStart", "PostToolUseFailure", "Interrupt"])("%s de outra sessão não mexe na lâmpada acesa", (event) => {
+    ask();
+    expect(machine.handle(ev(event, { sessionId: "outra" }))).toBeNull();
+  });
+
+  it("não repete a saudação de outra sessão ao apagar", () => {
+    ask();
+    machine.handle(ev("SessionStart", { sessionId: "outra", detail: "app" }));
+    expect(machine.acknowledge()).toMatchObject({ state: "ocioso", message: null });
+    expect(machine.tick()).toBeNull();
+  });
+
+  it("ajudante que acaba depois do clique não traz o pedido de volta ao balão", () => {
+    ask();
+    machine.acknowledge();
+    expect(send("SubagentStop")).toMatchObject({ state: "trabalhando", message: null });
+  });
+
+  it("um pedido novo a acende de novo", () => {
+    ask();
+    machine.acknowledge();
+    expect(ask()).toMatchObject({ state: "lampada", intro: "acender" });
+  });
+
+  it("depois da resposta o trabalho volta a aparecer, e o próximo aviso também", () => {
+    ask();
+    machine.acknowledge();
+    expect(send("PostToolUse")).toMatchObject({ state: "trabalhando" });
+    send("Stop");
+    expect(send("Notification", { notificationType: "idle_prompt" })).toMatchObject({ state: "lampada" });
+  });
+
+  it("com duas lâmpadas, apaga só a que está na frente", () => {
+    send("PermissionRequest", { sessionId: "a", project: "app-a" });
+    machine.handle(ev("PermissionRequest", { sessionId: "b", project: "app-b" }));
+    expect(machine.acknowledge()).toMatchObject({ state: "lampada" });
+    expect(machine.waitingProject()).toBe("app-a");
+    expect(machine.acknowledge()).toMatchObject({ state: "ocioso" });
+  });
+
+  it("sem lâmpada não faz nada", () => {
+    expect(machine.acknowledge()).toBeNull();
+  });
+
+  it("outro pedido com a lâmpada já acesa não repete a intro", () => {
+    ask();
+    expect(send("Notification", { notificationType: "permission_prompt" }).intro).toBeNull();
   });
 });
 
