@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detailNote,
   durationText,
   failureMessage,
   finishedAgo,
@@ -153,6 +154,13 @@ describe("outras frases", () => {
       "Editando ControladorDeP….test.ts, há 12 min",
     );
     expect(workingFor("Editando carrinho-de-compras.ts", 5_000)).toBe("Editando carrinho-de-compras.ts, há 5 s");
+  });
+
+  it("o passo e o tamanho da conversa dividem uma linha", () => {
+    expect(detailNote(null, null)).toBeUndefined();
+    expect(detailNote(null, 85_000)).toBe("Conversa: 85 mil tokens");
+    expect(detailNote({ done: 1, total: 3 }, null)).toBe("Passo 2 de 3");
+    expect(detailNote({ done: 12, total: 12 }, 1_200_000)).toBe("Passo 12 de 12 · 1,2 milhão de tokens");
   });
 
   it("saudação com e sem a pasta do projeto", () => {

@@ -1,4 +1,4 @@
-// Layout do mascote: o tamanho do canvas (corpo + objetos + ajudantes), o da janela
+// Layout do mascote: o tamanho do canvas (corpo + objetos + ajudantes + andamento da tarefa), o da janela
 // (canvas + balão) e o alinhamento ao canto. Puro: sem DOM nem Tauri.
 
 import type { Corner } from "./contracts";
@@ -15,6 +15,7 @@ import {
   type Rect,
   type Size,
 } from "./overlays";
+import { PROGRESS_SIZE } from "./progressBar";
 import type { Animations, ParsedCommon, SkinConfig } from "./skin";
 
 /** Largura do balão (max-width 220 + margens) e altura de 4 linhas com margem e rabinho. Veja style.css. */
@@ -36,6 +37,8 @@ export interface PetLayout {
   helperHome: number;
   /** Onde fica a bandeirinha de tarefa pronta; null se o `_comum` não a tem. */
   flag: Rect | null;
+  /** Onde fica o andamento da tarefa, embaixo do corpo; null se o usuário não quer vê-lo. */
+  progress: Rect | null;
 }
 
 /** As tags da bandeirinha em `_comum`: erguida e subindo. */
@@ -47,11 +50,18 @@ function tagSize(animations: Animations, tag: string): Size | null {
   return frames === undefined || frames.length === 0 ? null : largestFrame(frames);
 }
 
-/** Caixa que contém o corpo, os objetos de todas as animações, os enfeites e os ajudantes. Fixa por skin, canto e escala. */
+/** No meio da largura do corpo, logo abaixo dele. */
+const progressRect = (body: Size): Rect => ({ ...PROGRESS_SIZE, x: Math.floor((body.w - PROGRESS_SIZE.w) / 2), y: body.h });
+
+/**
+ * Caixa que contém o corpo, os objetos de todas as animações, os enfeites, os ajudantes e, se for para
+ * mostrar, o andamento da tarefa. Fixa por skin, canto e escala.
+ */
 export function computeLayout(
   config: Pick<SkinConfig, "quadro" | "cabeca" | "mao">,
   common: ParsedCommon | null,
   side: HelperSide,
+  showsProgress: boolean,
 ): PetLayout {
   const [w, h] = config.quadro;
   const bodyRect: Rect = { x: 0, y: 0, w, h };
@@ -62,7 +72,9 @@ export function computeLayout(
   const helpers = helperRects({ w, h }, side);
   const flagSize = common === null ? null : tagSize(common.animations, FLAG_TAG);
   const flag = flagSize === null ? null : flagRect({ w, h }, flagSize);
-  const box = boundingBox([bodyRect, ...objects, ...helpers, ...(flag === null ? [] : [flag])]);
+  const progress = showsProgress ? progressRect({ w, h }) : null;
+  const extras = [flag, progress].filter((rect) => rect !== null);
+  const box = boundingBox([bodyRect, ...objects, ...helpers, ...extras]);
   const inCanvas = (rect: Rect): Rect => ({ ...rect, x: rect.x - box.x, y: rect.y - box.y });
   return {
     width: box.w,
@@ -71,6 +83,7 @@ export function computeLayout(
     helperSlots: helpers.map(inCanvas),
     helperHome: helperHome(0 - box.x, w),
     flag: flag === null ? null : inCanvas(flag),
+    progress: progress === null ? null : inCanvas(progress),
   };
 }
 

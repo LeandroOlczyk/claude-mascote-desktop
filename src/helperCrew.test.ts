@@ -14,7 +14,7 @@ const names = new Map(
 );
 
 function stageOn(side: HelperSide): CrewStage {
-  const layout = computeLayout({ quadro: [48, 48], cabeca: [24, 26], mao: [38, 33] }, null, side);
+  const layout = computeLayout({ quadro: [48, 48], cabeca: [24, 26], mao: [38, 33] }, null, side, false);
   return { slots: layout.helperSlots, home: layout.helperHome, framesOf: (tag) => animations.get(tag) };
 }
 

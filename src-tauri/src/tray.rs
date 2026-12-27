@@ -19,6 +19,7 @@ use crate::birthday::{self, Birthday};
 use crate::color::BodyColor;
 use crate::config::{self, Change, Settings, SCALES};
 use crate::connection::{self, Connection};
+use crate::progress_style::ProgressStyle;
 use crate::skins::Roots;
 use crate::state::{SettingsStore, WindowState};
 use crate::window_pos::Corner;
@@ -39,6 +40,7 @@ const PREFIX_COLOR: &str = "cor:";
 const PREFIX_SCALE: &str = "escala:";
 const PREFIX_CORNER: &str = "canto:";
 const PREFIX_SLEEP: &str = "dormir:";
+const PREFIX_PROGRESS: &str = "andamento:";
 const PREFIX_BIRTHDAY: &str = "aniversario:";
 /// O resto do id de "Nenhum" em "Meu aniversário".
 const NO_BIRTHDAY: &str = "nenhum";
@@ -63,6 +65,7 @@ pub enum MenuAction {
     Scale(u8),
     Corner(Corner),
     SleepMinutes(u8),
+    Progress(ProgressStyle),
     Birthday(Option<Birthday>),
     ToggleBubble,
     ToggleDoNotDisturb,
@@ -82,6 +85,7 @@ impl MenuAction {
             MenuAction::Scale(scale) => Change::Scale(*scale),
             MenuAction::Corner(corner) => Change::Corner(*corner),
             MenuAction::SleepMinutes(minutes) => Change::SleepMinutes(*minutes),
+            MenuAction::Progress(style) => Change::Progress(*style),
             MenuAction::Birthday(birthday) => Change::Birthday(*birthday),
             MenuAction::ToggleBubble => Change::Bubble(!current.balao),
             MenuAction::ToggleDoNotDisturb => Change::DoNotDisturb(!current.nao_perturbe),
@@ -116,6 +120,8 @@ pub fn parse_menu_id(id: &str) -> Option<MenuAction> {
                 number(value)
                     .and_then(config::valid_sleep_minutes)
                     .map(MenuAction::SleepMinutes)
+            } else if let Some(key) = id.strip_prefix(PREFIX_PROGRESS) {
+                ProgressStyle::from_key(key).map(MenuAction::Progress)
             } else if let Some(key) = id.strip_prefix(PREFIX_BIRTHDAY) {
                 match key {
                     NO_BIRTHDAY => Some(MenuAction::Birthday(None)),
@@ -193,6 +199,7 @@ pub struct TrayMenu {
     scales: Vec<(u8, CheckMenuItem<Wry>)>,
     corners: Vec<(Corner, CheckMenuItem<Wry>)>,
     sleep: Vec<(u8, CheckMenuItem<Wry>)>,
+    progress: Vec<(ProgressStyle, CheckMenuItem<Wry>)>,
     birthday: Submenu<Wry>,
     bubble: CheckMenuItem<Wry>,
     do_not_disturb: CheckMenuItem<Wry>,
@@ -285,6 +292,12 @@ impl TrayMenu {
                 check_item(app, format!("{PREFIX_SLEEP}{n}"), &sleep_label(n)).map(|i| (n, i))
             })
             .collect::<tauri::Result<Vec<_>>>()?;
+        let progress = ProgressStyle::ALL
+            .iter()
+            .map(|&s| {
+                check_item(app, format!("{PREFIX_PROGRESS}{}", s.key()), s.label()).map(|i| (s, i))
+            })
+            .collect::<tauri::Result<Vec<_>>>()?;
         let birthday = birthday_menu(app)?;
         let bubble = check_item(app, ID_BUBBLE.to_owned(), "Balão de fala")?;
         let do_not_disturb = check_item(app, ID_DND.to_owned(), "Não perturbe")?;
@@ -305,6 +318,7 @@ impl TrayMenu {
                 &submenu(app, "Tamanho", &scales)?,
                 &submenu(app, "Canto", &corners)?,
                 &submenu(app, "Minutos até dormir", &sleep)?,
+                &submenu(app, "Andamento da tarefa", &progress)?,
                 &birthday,
                 &bubble,
                 &do_not_disturb,
@@ -336,6 +350,7 @@ impl TrayMenu {
             scales,
             corners,
             sleep,
+            progress,
             birthday,
             bubble,
             do_not_disturb,
@@ -360,6 +375,9 @@ impl TrayMenu {
         }
         for (minutes, item) in &self.sleep {
             item.set_checked(*minutes == settings.minutos_para_dormir)?;
+        }
+        for (style, item) in &self.progress {
+            item.set_checked(*style == settings.andamento)?;
         }
         self.birthday
             .set_text(birthday_title(settings.aniversario))?;
@@ -704,6 +722,11 @@ mod tests {
         );
         assert_eq!(parse_menu_id("dormir:0"), None);
         assert_eq!(
+            parse_menu_id("andamento:porcentagem"),
+            Some(MenuAction::Progress(ProgressStyle::Percent))
+        );
+        assert_eq!(parse_menu_id("andamento:barra"), None);
+        assert_eq!(
             parse_menu_id("aniversario:29-2"),
             Some(MenuAction::Birthday(Birthday::new(29, 2)))
         );
@@ -726,6 +749,9 @@ mod tests {
         }
         for color in BodyColor::ALL {
             assert!(parse_menu_id(&format!("{PREFIX_COLOR}{}", color.key())).is_some());
+        }
+        for style in ProgressStyle::ALL {
+            assert!(parse_menu_id(&format!("{PREFIX_PROGRESS}{}", style.key())).is_some());
         }
         for corner in Corner::ALL {
             assert!(parse_menu_id(&format!("{PREFIX_CORNER}{}", corner.key())).is_some());
@@ -750,6 +776,10 @@ mod tests {
         assert_eq!(
             MenuAction::Color(BodyColor::Green).change(&settings),
             Some(Change::Color(BodyColor::Green))
+        );
+        assert_eq!(
+            MenuAction::Progress(ProgressStyle::Hidden).change(&settings),
+            Some(Change::Progress(ProgressStyle::Hidden))
         );
         assert_eq!(
             MenuAction::Scale(2).change(&settings),

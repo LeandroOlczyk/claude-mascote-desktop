@@ -2,6 +2,7 @@
 // e erros em inglês) nunca aparece: o único detalhe mostrado é o nome do arquivo ou da pasta do projeto.
 
 import type { IdleScene } from "./idleLife";
+import { currentStep, type Progress } from "./taskSteps";
 
 /** O que o balão diz: a frase, com o projeto de quem fala em cima e uma linha pequena embaixo, quando houver. */
 export interface Speech {
@@ -158,7 +159,13 @@ export const WAITING_FOR_YOU = "Esperando você";
 export const finishedAgo = (ms: number): string => `Terminei há ${elapsedText(ms)}`;
 export const restingFor = (ms: number): string => `Parado há ${elapsedText(ms)}`;
 export const asleepFor = (ms: number): string => `Dormindo há ${elapsedText(ms)}`;
-export const conversationSize = (tokens: number): string => `Conversa: ${tokensText(tokens)}`;
+
+/** A linha pequena dos detalhes: em que passo da tarefa ele está e o tamanho da conversa. Tem de caber numa linha. */
+export function detailNote(progress: Progress | null, tokens: number | null): string | undefined {
+  if (progress === null) return tokens === null ? undefined : `Conversa: ${tokensText(tokens)}`;
+  const step = `Passo ${currentStep(progress)} de ${progress.total}`;
+  return tokens === null ? step : `${step} · ${tokensText(tokens)}`;
+}
 
 const PAYMENT_PROBLEM = "Há um problema com a sua conta ou com o pagamento do Claude";
 

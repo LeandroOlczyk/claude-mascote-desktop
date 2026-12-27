@@ -1,5 +1,6 @@
 //! Configuração do app em `%APPDATA%\ClaudePet\config.json`: a porta do servidor local e as
-//! preferências do mascote (personagem, cor, tamanho, canto, sono, balão, não perturbe, aniversário).
+//! preferências do mascote (personagem, cor, tamanho, canto, sono, andamento da tarefa, balão, não
+//! perturbe, aniversário).
 //!
 //! O arquivo é do usuário e pode ter outras chaves, então a gravação mescla e nunca sobrescreve
 //! um JSON inválido. Um valor inválido vale o padrão só daquela chave, e o arquivo só é reescrito
@@ -19,6 +20,7 @@ use serde_json::{json, Map, Value};
 use crate::birthday::Birthday;
 use crate::color::{BodyColor, DEFAULT_COLOR};
 use crate::fs_atomic;
+use crate::progress_style::{ProgressStyle, DEFAULT_PROGRESS};
 use crate::skins;
 use crate::window_pos::{Corner, Point};
 use crate::DEFAULT_PORT;
@@ -32,6 +34,7 @@ const SCALE_KEY: &str = "escala";
 const CORNER_KEY: &str = "canto";
 const POSITION_KEY: &str = "posicao";
 const SLEEP_KEY: &str = "minutosParaDormir";
+const PROGRESS_KEY: &str = "andamento";
 const BUBBLE_KEY: &str = "balao";
 const DND_KEY: &str = "naoPerturbe";
 const BIRTHDAY_KEY: &str = "aniversario";
@@ -275,6 +278,8 @@ pub struct Settings {
     #[serde(skip)]
     pub posicao: Option<Point>,
     pub minutos_para_dormir: u8,
+    /// Como mostrar o andamento da tarefa.
+    pub andamento: ProgressStyle,
     pub balao: bool,
     pub nao_perturbe: bool,
     /// Aniversário do dono; `None`: não escolhido.
@@ -290,6 +295,7 @@ impl Default for Settings {
             canto: Some(crate::window_pos::DEFAULT_CORNER),
             posicao: None,
             minutos_para_dormir: 5,
+            andamento: DEFAULT_PROGRESS,
             balao: true,
             nao_perturbe: false,
             aniversario: None,
@@ -306,6 +312,7 @@ pub enum Change {
     /// Pelo menu: troca só o canto (a posição salva continua escolhendo o monitor).
     Corner(Corner),
     SleepMinutes(u8),
+    Progress(ProgressStyle),
     Bubble(bool),
     DoNotDisturb(bool),
     Birthday(Option<Birthday>),
@@ -324,6 +331,7 @@ impl Change {
             Change::Scale(scale) => settings.escala = *scale,
             Change::Corner(corner) => settings.canto = Some(*corner),
             Change::SleepMinutes(minutes) => settings.minutos_para_dormir = *minutes,
+            Change::Progress(style) => settings.andamento = *style,
             Change::Bubble(on) => settings.balao = *on,
             Change::DoNotDisturb(on) => settings.nao_perturbe = *on,
             Change::Birthday(birthday) => settings.aniversario = *birthday,
@@ -342,6 +350,7 @@ impl Change {
             Change::Scale(scale) => vec![(SCALE_KEY, json!(scale))],
             Change::Corner(corner) => vec![(CORNER_KEY, json!(corner.key()))],
             Change::SleepMinutes(minutes) => vec![(SLEEP_KEY, json!(minutes))],
+            Change::Progress(style) => vec![(PROGRESS_KEY, json!(style))],
             Change::Bubble(on) => vec![(BUBBLE_KEY, json!(on))],
             Change::DoNotDisturb(on) => vec![(DND_KEY, json!(on))],
             Change::Birthday(birthday) => vec![(BIRTHDAY_KEY, json!(birthday))],
@@ -409,6 +418,9 @@ fn settings_from(object: &Map<String, Value>) -> Settings {
         posicao: field(object, POSITION_KEY, default.posicao, parse_position),
         minutos_para_dormir: field(object, SLEEP_KEY, default.minutos_para_dormir, |v| {
             v.as_u64().and_then(valid_sleep_minutes)
+        }),
+        andamento: field(object, PROGRESS_KEY, default.andamento, |v| {
+            v.as_str().and_then(ProgressStyle::from_key)
         }),
         balao: field(object, BUBBLE_KEY, default.balao, Value::as_bool),
         nao_perturbe: field(object, DND_KEY, default.nao_perturbe, Value::as_bool),
@@ -668,7 +680,7 @@ mod tests {
             &dir,
             r#"{"porta":47900,"personagem":"pikachu","cor":"lilas","escala":4,"canto":"superior-esquerdo",
                 "posicao":{"x":-1500,"y":200},"minutosParaDormir":30,"balao":false,"naoPerturbe":true,
-                "aniversario":{"dia":29,"mes":2}}"#,
+                "andamento":"contagem","aniversario":{"dia":29,"mes":2}}"#,
         );
 
         let settings = load_settings(&path);
@@ -682,6 +694,7 @@ mod tests {
                 canto: Some(Corner::TopLeft),
                 posicao: Some(Point { x: -1500, y: 200 }),
                 minutos_para_dormir: 30,
+                andamento: ProgressStyle::Count,
                 balao: false,
                 nao_perturbe: true,
                 aniversario: Birthday::new(29, 2),
@@ -712,7 +725,7 @@ mod tests {
         let path = config_in(
             &dir,
             r#"{"personagem":"../fora","cor":"dourado","escala":5,"canto":"meio","posicao":{"x":1.5,"y":2},
-                "minutosParaDormir":0,"balao":"sim","naoPerturbe":true}"#,
+                "minutosParaDormir":0,"andamento":"barra","balao":"sim","naoPerturbe":true}"#,
         );
 
         let settings = load_settings(&path);
@@ -730,6 +743,8 @@ mod tests {
             (r#"{"cor":2}"#, false),
             (r#"{"minutosParaDormir":31}"#, false),
             (r#"{"minutosParaDormir":1}"#, true),
+            (r#"{"andamento":"nenhum"}"#, true),
+            (r#"{"andamento":null}"#, false),
             (r#"{"personagem":"_comum"}"#, false),
             (r#"{"personagem":"Claude"}"#, false),
             (r#"{"posicao":{"x":5000000000,"y":0}}"#, false),
@@ -763,7 +778,8 @@ mod tests {
             serde_json::to_value(&settings).unwrap(),
             serde_json::json!({
                 "personagem": "claude", "cor": "terracota", "escala": 3, "canto": "inferior-direito",
-                "minutosParaDormir": 5, "balao": true, "naoPerturbe": false, "aniversario": null
+                "minutosParaDormir": 5, "andamento": "blocos", "balao": true, "naoPerturbe": false,
+                "aniversario": null
             })
         );
     }

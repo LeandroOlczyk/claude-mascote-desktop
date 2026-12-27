@@ -76,6 +76,6 @@ describe("com a arte do disco", () => {
 
   it("nem os enfeites nem as cenas aumentam a janela", () => {
     // O tamanho de antes deles: o corpo, os três ajudantes e a pilha de papéis, que passa 3 px do corpo.
-    expect(computeLayout(config, common, "left")).toMatchObject({ width: 123, height: 48, body: [72, 0] });
+    expect(computeLayout(config, common, "left", false)).toMatchObject({ width: 123, height: 48, body: [72, 0] });
   });
 });

@@ -40,7 +40,7 @@ describe("skin claude com os objetos de _comum", () => {
 
   it.each([2, 3, 4])("corpo, objetos e 3 ajudantes cabem na janela em %dx, em qualquer canto", (scale) => {
     for (const canto of ["inferior-direito", "inferior-esquerdo", "superior-direito", "superior-esquerdo"] as const) {
-      const layout = computeLayout(parsed.config, parsed.common, helperSideFor(alignmentFor(canto)));
+      const layout = computeLayout(parsed.config, parsed.common, helperSideFor(alignmentFor(canto)), true);
       expect(contentSize(layout, scale).clipped).toBe(false);
     }
   });

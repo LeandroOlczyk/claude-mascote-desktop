@@ -29,6 +29,10 @@ um ajudante para a tela; os eventos com o mesmo -Agent dizem o que ele faz, e o 
 Pasta do projeto enviada no campo cwd. O mascote mostra o nome da última pasta no balão e procura a janela
 por ele; vale o primeiro nome que chegar em cada -Session, até o SessionEnd. Padrão: a pasta atual.
 
+.PARAMETER Steps
+Andamento da tarefa: "2/5" manda uma lista de 5 passos com 2 feitos e o terceiro em andamento (vale por um
+PreToolUse da lista do Claude; -Tool e -Detail são ignorados). Um UserPromptSubmit esconde a lista.
+
 .PARAMETER NotificationType
 Tipo da notificação, usado só no evento Notification (por exemplo permission_prompt ou idle_prompt).
 
@@ -64,6 +68,10 @@ powershell -File tools/send-event.ps1 -Event SubagentStart -Agent a1
 # Um pet pequeno sai de trás do mascote. Depois: -Event PreToolUse -Tool Read -Agent a1 (pega a lupa).
 
 .EXAMPLE
+powershell -File tools/send-event.ps1 -Event PreToolUse -Steps 1/3
+# A barra embaixo dos pés dele mostra o segundo de três passos. Depois: -Steps 2/3 e -Event Stop (enche e some).
+
+.EXAMPLE
 powershell -File tools/send-event.ps1 -Demo -Port 47823
 #>
 [CmdletBinding()]
@@ -79,6 +87,8 @@ param(
     [string]$Agent = '',
     [string]$Cwd = (Get-Location).Path,
     [string]$NotificationType = '',
+    [ValidatePattern('^\d{1,2}/\d{1,2}$')]
+    [string]$Steps,
     [ValidateRange(1024, 65535)]
     [int]$Port,
     [switch]$Demo
@@ -128,7 +138,17 @@ function New-ToolInput([string]$Ferramenta, [string]$Texto) {
     return @{ $campo = $Texto }
 }
 
-function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [string]$Sessao, [string]$TipoNotificacao, [string]$Pasta, [string]$Agente) {
+# "2/5" vira a lista de passos que o Claude manda.
+function New-ListaDePassos([string]$Andamento) {
+    [int]$feitos, [int]$total = $Andamento -split '/'
+    $itens = for ($i = 0; $i -lt $total; $i++) {
+        $estado = if ($i -lt $feitos) { 'completed' } elseif ($i -eq $feitos) { 'in_progress' } else { 'pending' }
+        @{ content = "Passo $($i + 1)"; status = $estado }
+    }
+    return @{ todos = @($itens) }
+}
+
+function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [string]$Sessao, [string]$TipoNotificacao, [string]$Pasta, [string]$Agente, [string]$Andamento) {
     $payload = [ordered]@{
         session_id      = $Sessao
         hook_event_name = $NomeEvento
@@ -141,6 +161,10 @@ function New-Payload([string]$NomeEvento, [string]$Ferramenta, [string]$Texto, [
     if ($EventosComFerramenta -contains $NomeEvento) {
         $payload.tool_name = $Ferramenta
         $payload.tool_input = New-ToolInput $Ferramenta $Texto
+    }
+    if ($Andamento -and $NomeEvento -eq 'PreToolUse') {
+        $payload.tool_name = 'TodoWrite'
+        $payload.tool_input = New-ListaDePassos $Andamento
     }
     if ($NomeEvento -eq 'Notification') {
         $payload.message = $Texto
@@ -158,7 +182,7 @@ function Write-FalhaEExit([string]$Mensagem) {
 }
 
 function Send-Evento([hashtable]$Parametros) {
-    $payload = New-Payload $Parametros.Event $Parametros.Tool $Parametros.Detail $Parametros.Session $Parametros.NotificationType $Parametros.Cwd $Parametros.Agent
+    $payload = New-Payload $Parametros.Event $Parametros.Tool $Parametros.Detail $Parametros.Session $Parametros.NotificationType $Parametros.Cwd $Parametros.Agent $Parametros.Steps
     $corpo = [System.Text.Encoding]::UTF8.GetBytes(($payload | ConvertTo-Json -Depth 5 -Compress))
     $uri = "http://127.0.0.1:$($Parametros.Port)/event"
     try {
@@ -177,6 +201,7 @@ function Get-SequenciaDemo {
     return @(
         @{ Event = 'SessionStart' },
         @{ Event = 'UserPromptSubmit'; Detail = 'Corrija o bug do login' },
+        @{ Event = 'PreToolUse'; Steps = '0/3' },
         @{ Event = 'PreToolUse'; Tool = 'Read'; Detail = 'src/login.ts' },
         @{ Event = 'PreToolUse'; Tool = 'Grep'; Detail = 'function login' },
         @{ Event = 'PreToolUse'; Tool = 'WebSearch'; Detail = 'erro 401 no login' },
@@ -190,6 +215,7 @@ function Get-SequenciaDemo {
         # Outra conversa também pede: o balão troca de projeto e conta a primeira.
         @{ Event = 'PermissionRequest'; Tool = 'Bash'; Detail = 'npm install'; Session = 'outra'; Cwd = 'C:\projetos\outro-projeto' },
         @{ Event = 'SessionEnd'; Session = 'outra'; Cwd = 'C:\projetos\outro-projeto' },
+        @{ Event = 'PreToolUse'; Steps = '1/3' },
         @{ Event = 'PreToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
         @{ Event = 'PostToolUse'; Tool = 'Edit'; Detail = 'src/login.ts' },
         @{ Event = 'PreToolUse'; Tool = 'Task'; Detail = 'Revisar os testes' },
@@ -199,6 +225,7 @@ function Get-SequenciaDemo {
         @{ Event = 'PreToolUse'; Tool = 'Bash'; Detail = 'npm test'; Agent = 'a2' },
         @{ Event = 'SubagentStop'; Agent = 'a1' },
         @{ Event = 'SubagentStop'; Agent = 'a2' },
+        @{ Event = 'PreToolUse'; Steps = '2/3' },
         @{ Event = 'PreCompact' },
         @{ Event = 'Interrupt' },
         @{ Event = 'StopFailure'; Detail = 'rate_limit' },
@@ -227,6 +254,7 @@ $base = @{
     Session          = $Session
     Agent            = $Agent
     NotificationType = $NotificationType
+    Steps            = $Steps
     Cwd              = $Cwd
     Port             = $Port
 }

@@ -37,7 +37,7 @@ describe("detalhes", () => {
   it("trabalhando: o projeto, o que faz e há quanto tempo", () => {
     edit();
     pass(2 * MINUTE);
-    expect(machine.detail()).toEqual({ title: "app-a", message: "Editando carrinho.ts, há 2 min", session: "a" });
+    expect(machine.detail()).toEqual({ title: "app-a", message: "Editando carrinho.ts, há 2 min", session: "a", progress: null });
   });
 
   it("pensando não repete a frase do pedido", () => {

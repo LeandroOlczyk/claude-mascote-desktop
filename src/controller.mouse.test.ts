@@ -4,11 +4,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BubbleOptions } from "./bubble";
 import type { Costume } from "./costume";
-import { type PetActions, PetController, TASK_COUNT_DELAY_MS, REPLY_BUBBLE_MS } from "./controller";
+import { EXAMPLE_MESSAGE, EXAMPLE_PROGRESS, type PetActions, PetController, TASK_COUNT_DELAY_MS, REPLY_BUBBLE_MS } from "./controller";
 import { BIRTHDAY_AFTER_MS, SCENE_AFTER_MS, SCENE_MS } from "./idleLife";
 import { HOVER_DWELL_MS, HOVER_LEAVE_MS } from "./interaction";
 import { DEFAULT_PREFS, SLEEPING_HINT } from "./presentation";
 import { type AnimName, type ClaudeEvent, PetMachine } from "./stateMachine";
+import type { Progress } from "./taskSteps";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -18,6 +19,8 @@ let calls: string[];
 let costume: Costume | null;
 let bubble: { message: string | null; options: BubbleOptions };
 let bubbleCalls: number;
+/** O último andamento pedido. */
+let progress: Progress | null;
 let tokens: { task: number | null; conversation: number | null };
 let actions: { [K in keyof PetActions]: ReturnType<typeof vi.fn<PetActions[K]>> };
 let pet: PetController;
@@ -56,6 +59,7 @@ beforeEach(() => {
   calls = [];
   bubble = { message: null, options: { sticky: false, announce: false } };
   bubbleCalls = 0;
+  progress = null;
   tokens = { task: 85_000, conversation: 250_000 };
   actions = {
     focusWaitingWindow: vi.fn(() => Promise.resolve(true)),
@@ -82,6 +86,7 @@ function build(): PetController {
       setCostume: (next) => (costume = next),
       setHelpers: () => undefined,
       setFlag: () => undefined,
+      setProgress: (next) => (progress = next),
     },
     {
       show: (message, options) => {
@@ -558,5 +563,113 @@ describe("tokens da tarefa pronta", () => {
     send("Stop");
     await pass(TASK_COUNT_DELAY_MS);
     expect(bubble).toMatchObject({ message: "Terminei há 1 s", options: { note: "Conversa: 250 mil tokens" } });
+  });
+});
+
+describe("andamento da tarefa", () => {
+  const plan = (done: number, total: number, sessionId = "a") =>
+    send("PreToolUse", {
+      sessionId,
+      toolName: "TodoWrite",
+      steps: { kind: "list", steps: Array.from({ length: total }, (_unused, index) => (index < done ? "completed" : "pending")) },
+    });
+
+  it("o balão diz o passo, junto do tamanho da conversa", async () => {
+    pet.setProgressStyle("blocos");
+    edit();
+    plan(1, 3);
+    expect(progress).toEqual({ done: 1, total: 3 });
+    await hover();
+    expect(bubble).toMatchObject({ message: "Editando carrinho.ts, há 1 s", options: { note: "Passo 2 de 3 · 250 mil tokens" } });
+    plan(2, 4);
+    await pass(SECOND);
+    expect(bubble.options.note).toBe("Passo 3 de 4 · 250 mil tokens");
+  });
+
+  it("em 'Não mostrar', o balão também não diz", async () => {
+    pet.setProgressStyle("nenhum");
+    edit();
+    plan(1, 3);
+    await hover();
+    expect(bubble.options.note).toBe("Conversa: 250 mil tokens");
+  });
+
+  it("some sozinho depois da comemoração", async () => {
+    edit();
+    plan(3, 3);
+    send("Stop");
+    expect(progress).toEqual({ done: 3, total: 3 });
+    await pass(4 * SECOND);
+    expect(progress).toBeNull();
+  });
+
+  it("abrir o app não mostra o exemplo; escolher outra versão, sim, por alguns segundos", async () => {
+    pet.setProgressStyle("blocos");
+    pet.setProgressStyle("blocos");
+    expect([progress, bubble.message]).toEqual([null, null]);
+    pet.setProgressStyle("contagem");
+    expect(progress).toEqual(EXAMPLE_PROGRESS);
+    expect(bubble.message).toBe(EXAMPLE_MESSAGE);
+    await pass(REPLY_BUBBLE_MS + SECOND);
+    expect(progress).toBeNull();
+  });
+
+  it("escolher 'Não mostrar' acaba com o exemplo e o aviso dele na hora", () => {
+    pet.setProgressStyle("blocos");
+    pet.setProgressStyle("contagem");
+    pet.setProgressStyle("nenhum");
+    expect([progress, bubble.message]).toEqual([null, null]);
+  });
+
+  it("escolher 'Não mostrar' devolve o pedido que o exemplo cobriu, e não mexe em outro aviso", () => {
+    pet.setProgressStyle("blocos");
+    send("PermissionRequest", { toolName: "Bash" });
+    pet.setProgressStyle("contagem");
+    expect(bubble.message).toBe(EXAMPLE_MESSAGE);
+    pet.setProgressStyle("nenhum");
+    expect(bubble.message).toBe("Preciso da sua aprovação para rodar um comando");
+    pet.setProgressStyle("blocos");
+    pet.notice("Anotado!", { error: false });
+    pet.setProgressStyle("nenhum");
+    expect(bubble.message).toBe("Anotado!");
+  });
+
+  it("com uma tarefa em andamento, é ela que mostra a escolha, sem aviso", () => {
+    pet.setProgressStyle("blocos");
+    edit();
+    plan(1, 5);
+    const before = bubbleCalls;
+    pet.setProgressStyle("porcentagem");
+    expect(progress).toEqual({ done: 1, total: 5 });
+    expect(bubbleCalls).toBe(before);
+  });
+
+  it("uma tarefa que começa toma o lugar do exemplo", () => {
+    pet.setProgressStyle("blocos");
+    pet.setProgressStyle("contagem");
+    edit();
+    plan(0, 7);
+    expect(progress).toEqual({ done: 0, total: 7 });
+  });
+
+  it.each([
+    ["um pedido do Claude", () => send("PermissionRequest", { toolName: "Bash" })],
+    ["o catálogo de animações", () => pet.startCatalog()],
+    ["outro aviso", () => (pet.notice("Anotado!", { error: false }), pet.tick())],
+  ])("%s no balão acaba com o exemplo, que ficaria sem explicação", (_name, cover) => {
+    pet.setProgressStyle("blocos");
+    pet.setProgressStyle("contagem");
+    expect(progress).toEqual(EXAMPLE_PROGRESS);
+    cover();
+    expect(bubble.message).not.toBe(EXAMPLE_MESSAGE);
+    expect(progress).toBeNull();
+  });
+
+  it("um erro do app não é coberto pelo aviso do exemplo", () => {
+    pet.setProgressStyle("blocos");
+    pet.notice("Reinstale", { error: true });
+    pet.setProgressStyle("contagem");
+    expect(bubble.message).toBe("Reinstale");
+    expect(progress).toEqual(EXAMPLE_PROGRESS);
   });
 });

@@ -1,4 +1,5 @@
 // Toca as tags do Aseprite num canvas: o corpo, o enfeite da cabeça, os objetos de `_comum` e os ajudantes.
+// Embaixo do corpo, desenha o andamento da tarefa.
 // O canvas tem o tamanho do layout em pixels da skin; o CSS o amplia na escala, com image-rendering: pixelated.
 // A lógica de "qual quadro e quando" fica em FramePlayer (sem DOM): um único
 // setTimeout pendente por vez, e nenhum quando não há o que animar. O PropTransition usa mais um, só
@@ -12,9 +13,11 @@ import type { Point } from "./json";
 import { bodyPixel, FLAG_RISING_TAG, FLAG_TAG, type PetLayout } from "./layout";
 import { anchorPoint, objectRect, type OverlayObject } from "./overlays";
 import { type BodyColor, ORIGINAL_COLOR, recolor } from "./palette";
+import { progressPaints, type ProgressStyle, toneColor } from "./progressBar";
 import { type OpeningProp, PropTransition } from "./propTransition";
 import { type Animations, type CommonObjects, framesFor, type LoadedSkin, objectsFor, type SheetFrame } from "./skin";
 import type { AnimName } from "./stateMachine";
+import { isSameProgress, type Progress } from "./taskSteps";
 
 export interface Scheduler {
   setTimeout(callback: () => void, ms: number): number;
@@ -194,6 +197,7 @@ interface Stage {
   layout: PetLayout;
   scale: number;
   color: BodyColor;
+  progressStyle: ProgressStyle;
   bodyImage: CanvasImageSource;
   objectsImage: CanvasImageSource | null;
   masks: Map<SheetFrame, FrameMask> | null;
@@ -220,6 +224,7 @@ export class Sprite {
   private readonly crew = new HelperCrew(browserScheduler, () => performance.now(), () => this.redraw());
   private costume: Costume | null = null;
   private flagUp = false;
+  private progress: Progress | null = null;
   /** Toca a subida da bandeirinha; `flagFrame` é o que está na tela. */
   private flagPlayer: FramePlayer | null = null;
   private flagFrame: SheetFrame | null = null;
@@ -230,8 +235,8 @@ export class Sprite {
     this.ctx = ctx;
   }
 
-  /** Troca a skin, o layout, a escala ou a cor sem recarregar a página, e retoma a animação pedida. */
-  setSkin(skin: LoadedSkin, layout: PetLayout, scale: number, color: BodyColor): void {
+  /** Troca a skin, o layout, a escala, a cor ou o jeito de mostrar o andamento sem recarregar a página, e retoma a animação pedida. */
+  setSkin(skin: LoadedSkin, layout: PetLayout, scale: number, color: BodyColor, progressStyle: ProgressStyle): void {
     const previous = this.stage;
     previous?.player.dispose();
     this.canvas.width = layout.width;
@@ -249,7 +254,7 @@ export class Sprite {
       sameSkin && previous.color === color
         ? { bodyImage: previous.bodyImage, objectsImage: previous.objectsImage }
         : { bodyImage: paint(skin.image, color), objectsImage: skin.common && paint(skin.common.image, color) };
-    this.stage = { skin, layout, scale, color, ...images, masks, player };
+    this.stage = { skin, layout, scale, color, progressStyle, ...images, masks, player };
     this.drawn = null;
     this.introActive = false;
     this.prop.show(openingProp(skin.common, this.loopAnim), true);
@@ -275,6 +280,13 @@ export class Sprite {
     if (up === this.flagUp) return;
     this.flagUp = up;
     this.drawFlagOf(this.stage?.skin.common ?? null, animated && !this.reducedMotion);
+    this.redraw();
+  }
+
+  /** Quanto falta na tarefa; null: nada a mostrar. */
+  setProgress(progress: Progress | null): void {
+    if (isSameProgress(progress, this.progress)) return;
+    this.progress = progress;
     this.redraw();
   }
 
@@ -379,8 +391,18 @@ export class Sprite {
     this.drawHelpers(stage);
     this.ctx.drawImage(stage.bodyImage, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
     this.drawObjects(stage, frame, index);
+    this.drawProgress(stage);
     this.drawn = { frame, index };
     this.frameListener?.();
+  }
+
+  private drawProgress({ layout, color, progressStyle }: Stage): void {
+    const { ctx, progress } = this;
+    if (progress === null || layout.progress === null) return;
+    for (const { x, y, w, h, tone } of progressPaints(progressStyle, progress)) {
+      ctx.fillStyle = toneColor(tone, color);
+      ctx.fillRect(layout.progress.x + x, layout.progress.y + y, w, h);
+    }
   }
 
   private drawObjects(stage: Stage, body: SheetFrame, index: number): void {

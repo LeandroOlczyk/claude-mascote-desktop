@@ -6,6 +6,7 @@ import { type BubbleView, type PetActions, FOCUS_FAILED_MESSAGE, FOCUS_CLICK_COO
 import { OFFLINE_BUBBLE_MS, SLEEPING_HINT, WORK_BUBBLE_GAP_MS, WORK_BUBBLE_MS } from "./presentation";
 import type { Scheduler } from "./sprite";
 import { type AnimName, ANIM_CATALOG, type ClaudeEvent, PetMachine } from "./stateMachine";
+import type { Progress } from "./taskSteps";
 
 const SLEEP = 5 * 60_000;
 
@@ -46,6 +47,8 @@ let calls: string[];
 let helpers: { activities: string[]; animated: boolean };
 /** O último enfeite pedido. */
 let costume: Costume | null;
+/** O último andamento pedido. */
+let progress: Progress | null;
 /** O último pedido para a bandeirinha. */
 let flag: { up: boolean; animated: boolean };
 let bubbles: Shown[];
@@ -59,6 +62,7 @@ const view: PetView = {
   setLoop: (anim) => calls.push(`loop:${anim}`),
   playIntro: (intro, then) => calls.push(`intro:${intro}>${then}`),
   setCostume: (next) => (costume = next),
+  setProgress: (next) => (progress = next),
   setFlag: (up, animated) => (flag = { up, animated }),
   setHelpers: (list, animated) => (helpers = { activities: list.map(({ activity }) => activity), animated }),
 };
@@ -100,6 +104,17 @@ describe("eventos do Claude Code", () => {
   it("intro toca uma vez e depois o loop", () => {
     pet.handleEvent(event("SessionStart", { detail: "app" }));
     expect(calls).toEqual(["intro:acenar>ocioso"]);
+  });
+
+  it("mexer na lista de passos muda só o andamento", () => {
+    pet.handleEvent(event("PreToolUse", { toolName: "Bash", detail: "ls" }));
+    calls.length = 0;
+    bubbles.length = 0;
+    pet.handleEvent(event("PreToolUse", { toolName: "TodoWrite", steps: { kind: "list", steps: ["completed", "pending"] } }));
+    expect(progress).toEqual({ done: 1, total: 2 });
+    expect([calls, bubbles]).toEqual([[], []]);
+    pet.handleEvent(event("Interrupt"));
+    expect(progress).toBeNull();
   });
 
   it("evento sem mudança não toca nem mexe no balão", () => {

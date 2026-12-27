@@ -1,10 +1,12 @@
-// Aplica as configurações na hora: personagem, cor, escala, canto, tempo para dormir, balão, "Não perturbe" e aniversário.
+// Aplica as configurações na hora: personagem, cor, escala, canto, tempo para dormir, andamento da tarefa, balão,
+// "Não perturbe" e aniversário.
 // Fala com o resto por portas, então roda nos testes sem DOM nem Tauri.
 
 import { type Settings, DEFAULT_SKIN } from "./contracts";
 import type { PetController } from "./controller";
 import { type Alignment, alignmentFor, computeLayout, type ContentSize, contentSize, helperSideFor, type PetLayout } from "./layout";
 import type { BodyColor } from "./palette";
+import type { ProgressStyle } from "./progressBar";
 import type { LoadedSkin } from "./skin";
 
 export const SKIN_MISSING_MESSAGE = "Não encontrei o personagem. Reinstale o ClaudePet.";
@@ -25,7 +27,7 @@ export const skinFallbackMessage = (nome: string, reason = ""): string =>
 
 export interface SettingsTarget {
   loadSkin(nome: string): Promise<LoadedSkin>;
-  showSkin(skin: LoadedSkin, layout: PetLayout, scale: number, color: BodyColor): void;
+  showSkin(skin: LoadedSkin, layout: PetLayout, scale: number, color: BodyColor, progress: ProgressStyle): void;
   setAlignment(alignment: Alignment): void;
   resizeWindow(size: ContentSize): Promise<void>;
 }
@@ -36,14 +38,22 @@ const sameAlignment = (a: Alignment, b: Alignment): boolean =>
 const sameSize = (a: ContentSize | undefined, b: ContentSize): boolean =>
   a !== undefined && a.width === b.width && a.height === b.height;
 
-type Notifier = Pick<PetController, "setPrefs" | "setSleepMinutes" | "setBirthday" | "notice">;
+type Notifier = Pick<PetController, "setPrefs" | "setSleepMinutes" | "setBirthday" | "setProgressStyle" | "notice">;
+
+/** O que está na tela: o layout só depende da escala, do andamento e do alinhamento, não do canto em si. */
+interface Shown {
+  cor: BodyColor;
+  escala: number;
+  andamento: ProgressStyle;
+  alignment: Alignment;
+  size: ContentSize;
+}
 
 export class SettingsApplier {
   private skin: LoadedSkin | null = null;
   /** Personagem pedido da última vez (mesmo que tenha caído no Claude). */
   private skinName: string | null = null;
-  /** O que está na tela: o layout só depende da escala e do alinhamento, não do canto em si. */
-  private shown: { cor: BodyColor; escala: number; alignment: Alignment; size: ContentSize } | null = null;
+  private shown: Shown | null = null;
   /** Por que o personagem pedido não abriu (vai no aviso do Claude). */
   private failure = "";
   private queue: Promise<void> = Promise.resolve();
@@ -65,6 +75,7 @@ export class SettingsApplier {
     this.pet.setBirthday(settings.aniversario);
     this.pet.setPrefs({ balao: settings.balao, naoPerturbe: settings.naoPerturbe });
     this.pet.setSleepMinutes(settings.minutosParaDormir);
+    this.pet.setProgressStyle(settings.andamento);
     if (this.skin === null || settings.personagem !== this.skinName) {
       if (!(await this.switchSkin(settings.personagem))) return;
     } else if (this.alreadyShown(settings)) {
@@ -73,9 +84,10 @@ export class SettingsApplier {
     await this.layOut(settings);
   }
 
-  private alreadyShown({ cor, escala, canto }: Settings): boolean {
+  private alreadyShown({ cor, escala, andamento, canto }: Settings): boolean {
     const { shown } = this;
-    return shown !== null && shown.cor === cor && shown.escala === escala && sameAlignment(shown.alignment, alignmentFor(canto));
+    if (shown === null || !sameAlignment(shown.alignment, alignmentFor(canto))) return false;
+    return shown.cor === cor && shown.escala === escala && shown.andamento === andamento;
   }
 
   /** Carrega o personagem; se falhar, o Claude, com aviso. false se nada carregou (a skin anterior fica). */
@@ -98,15 +110,15 @@ export class SettingsApplier {
     return true;
   }
 
-  private async layOut({ cor, escala, canto }: Settings): Promise<void> {
+  private async layOut({ cor, escala, andamento, canto }: Settings): Promise<void> {
     if (this.skin === null) return;
     const alignment = alignmentFor(canto);
-    const layout = computeLayout(this.skin.config, this.skin.common, helperSideFor(alignment));
+    const layout = computeLayout(this.skin.config, this.skin.common, helperSideFor(alignment), andamento !== "nenhum");
     this.target.setAlignment(alignment);
-    this.target.showSkin(this.skin, layout, escala, cor);
+    this.target.showSkin(this.skin, layout, escala, cor, andamento);
     const size = contentSize(layout, escala);
     const resize = !sameSize(this.shown?.size, size);
-    this.shown = { cor, escala, alignment, size };
+    this.shown = { cor, escala, andamento, alignment, size };
     if (size.clipped) {
       console.warn("[ClaudePet] O personagem não cabe na janela nesta escala; escolha um tamanho menor.", size);
     }

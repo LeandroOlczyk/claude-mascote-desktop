@@ -3,6 +3,7 @@
 import type { Birthday } from "./calendar";
 import { asNumber, asRecord, asText, isRecord } from "./json";
 import { BODY_COLORS, type BodyColor, ORIGINAL_COLOR } from "./palette";
+import { PROGRESS_STYLES, type ProgressStyle } from "./progressBar";
 
 export const CORNERS = ["inferior-direito", "inferior-esquerdo", "superior-direito", "superior-esquerdo"] as const;
 export type Corner = (typeof CORNERS)[number];
@@ -14,6 +15,8 @@ export interface Settings {
   /** null: posição livre (o layout é o do canto inferior direito). */
   canto: Corner | null;
   minutosParaDormir: number;
+  /** Como mostrar o andamento da tarefa. */
+  andamento: ProgressStyle;
   balao: boolean;
   naoPerturbe: boolean;
   /** O aniversário do dono; null: não escolhido. */
@@ -28,6 +31,7 @@ export const DEFAULT_SETTINGS: Settings = {
   escala: 3,
   canto: "inferior-direito",
   minutosParaDormir: 5,
+  andamento: "blocos",
   balao: true,
   naoPerturbe: false,
   aniversario: null,
@@ -61,6 +65,12 @@ function asBodyColor(value: unknown): BodyColor {
   return color;
 }
 
+function asProgressStyle(value: unknown): ProgressStyle {
+  const style = PROGRESS_STYLES.find((candidate) => candidate === value);
+  if (style === undefined) throw new Error(`configurações > andamento: esperava ${PROGRESS_STYLES.join(", ")}.`);
+  return style;
+}
+
 /** O Rust já recusa os dias que não existem. */
 function asBirthday(value: unknown): Birthday | null {
   if (value === null || value === undefined) return null;
@@ -80,6 +90,7 @@ export function parseSettings(raw: unknown): Settings {
     escala: asIntegerBetween(root.escala, "configurações > escala", 1, 8),
     canto: asCorner(root.canto),
     minutosParaDormir: asIntegerBetween(root.minutosParaDormir, "configurações > minutosParaDormir", 1, 30),
+    andamento: asProgressStyle(root.andamento),
     balao: asBoolean(root.balao, "configurações > balao"),
     naoPerturbe: asBoolean(root.naoPerturbe, "configurações > naoPerturbe"),
     aniversario: asBirthday(root.aniversario),

@@ -20,13 +20,14 @@ const skinNamed = (nome: string): LoadedSkin => ({
 
 interface Log {
   loaded: string[];
-  shown: { nome: string; layout: PetLayout; scale: number; color: string }[];
+  shown: { nome: string; layout: PetLayout; scale: number; color: string; progress: string }[];
   alignments: Alignment[];
   sizes: ContentSize[];
   notices: { message: string; error: boolean }[];
   prefs: { balao: boolean; naoPerturbe: boolean }[];
   sleep: number[];
   birthdays: Settings["aniversario"][];
+  progress: Settings["andamento"][];
 }
 
 let log: Log;
@@ -37,7 +38,7 @@ let applier: SettingsApplier;
 const settings = (extra: Partial<Settings> = {}): Settings => ({ ...DEFAULT_SETTINGS, ...extra });
 
 beforeEach(() => {
-  log = { loaded: [], shown: [], alignments: [], sizes: [], notices: [], prefs: [], sleep: [], birthdays: [] };
+  log = { loaded: [], shown: [], alignments: [], sizes: [], notices: [], prefs: [], sleep: [], birthdays: [], progress: [] };
   failing = new Set();
   resizeFails = false;
   const target: SettingsTarget = {
@@ -45,7 +46,7 @@ beforeEach(() => {
       log.loaded.push(nome);
       return failing.has(nome) ? Promise.reject(new Error(`sem ${nome}`)) : Promise.resolve(skinNamed(nome));
     },
-    showSkin: (skin, layout, scale, color) => log.shown.push({ nome: skin.config.nome, layout, scale, color }),
+    showSkin: (skin, layout, scale, color, progress) => log.shown.push({ nome: skin.config.nome, layout, scale, color, progress }),
     setAlignment: (alignment) => log.alignments.push(alignment),
     resizeWindow: (size) => {
       log.sizes.push(size);
@@ -56,6 +57,7 @@ beforeEach(() => {
     setPrefs: (prefs) => log.prefs.push(prefs),
     setSleepMinutes: (minutes) => log.sleep.push(minutes),
     setBirthday: (birthday) => log.birthdays.push(birthday),
+    setProgressStyle: (style) => log.progress.push(style),
     notice: (message, { error }) => log.notices.push({ message, error }),
   });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -89,6 +91,17 @@ describe("SettingsApplier", () => {
     expect(log.loaded).toEqual(["claude"]);
     expect(log.shown.map((shown) => shown.color)).toEqual(["terracota", "azul"]);
     expect(log.sizes).toHaveLength(1);
+  });
+
+  it("trocar o jeito de ver o andamento redesenha na hora; só 'Não mostrar' muda o tamanho da janela", async () => {
+    for (const andamento of ["blocos", "contagem", "porcentagem", "nenhum", "nenhum"] as const) await applier.apply(settings({ andamento }));
+    expect(log.loaded).toEqual(["claude"]);
+    expect(log.progress).toEqual(["blocos", "contagem", "porcentagem", "nenhum", "nenhum"]);
+    expect(log.shown.map((shown) => shown.progress)).toEqual(["blocos", "contagem", "porcentagem", "nenhum"]);
+    const [withProgress, without] = log.sizes;
+    expect(log.sizes).toHaveLength(2);
+    expect((withProgress?.height ?? 0) - (without?.height ?? 0)).toBe(9 * DEFAULT_SETTINGS.escala);
+    expect(withProgress?.width).toBe(without?.width);
   });
 
   it("trocar o canto refaz o layout (os ajudantes mudam de lado)", async () => {

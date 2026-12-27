@@ -17,6 +17,7 @@ use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::steps::{self, StepChange};
 use crate::usage::Transcripts;
 
 /// Linha de requisição + cabeçalhos.
@@ -70,6 +71,8 @@ pub struct PetEvent {
     pub trigger: Option<String>,
     /// Nome da pasta em que a conversa começou, para o balão e para achar a janela que espera.
     pub project: Option<String>,
+    /// O que mudou na lista de passos da tarefa; `None`: nada.
+    pub steps: Option<StepChange>,
     pub received_at: u64,
     /// O arquivo da conversa, só na conversa principal. Fica no Rust: não vai para o frontend.
     #[serde(skip)]
@@ -327,6 +330,10 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
         "SessionStart" => project.clone(),
         _ => payload.detail(&event),
     };
+    let steps = match payload.tool_name.0.as_deref() {
+        Some(tool) if event == "PreToolUse" => steps::change(tool, body),
+        _ => None,
+    };
     let agent_id = payload.agent_id.0;
     Ok(PetEvent {
         transcript: payload.transcript_path.0.filter(|_| agent_id.is_none()),
@@ -337,6 +344,7 @@ fn parse_hook_event(body: &[u8], received_at_ms: u64) -> Result<PetEvent, ParseE
         trigger: payload.trigger.0,
         detail,
         project,
+        steps,
         event,
         received_at: received_at_ms,
     })
@@ -1034,6 +1042,26 @@ mod tests {
         assert_eq!(serde_json::to_value(&e).unwrap()["agentId"], "a1 b");
         let e = parse(r#"{"hook_event_name":"SubagentStart","agent_id":7}"#).unwrap();
         assert_eq!(e.agent_id, None);
+    }
+
+    #[test]
+    fn a_step_list_goes_to_the_frontend_before_the_tool_runs() {
+        let body = |event: &str| {
+            format!(
+                r#"{{"hook_event_name":"{event}","tool_name":"mcp__ccd_turn__update_plan","tool_input":{{"advance":true}}}}"#
+            )
+        };
+        let e = parse(&body("PreToolUse")).unwrap();
+        assert_eq!(e.steps, Some(StepChange::Advance));
+        assert_eq!(
+            serde_json::to_value(&e).unwrap()["steps"]["kind"],
+            "advance"
+        );
+        // O fim da mesma ferramenta não pode avançar outra vez.
+        assert_eq!(parse(&body("PostToolUse")).unwrap().steps, None);
+        // Um formato desconhecido não derruba o evento.
+        let odd = body("PreToolUse").replace("true", "[]");
+        assert_eq!(parse(&odd).unwrap().steps, None);
     }
 
     #[test]

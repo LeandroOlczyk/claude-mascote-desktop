@@ -22,6 +22,7 @@ import {
   workingFor,
 } from "./messages";
 import { type ReadyTask, ReadyTasks } from "./readyTasks";
+import { isStepChange, type Progress, type StepChange, TaskSteps } from "./taskSteps";
 
 export interface ClaudeEvent {
   sessionId: string;
@@ -36,6 +37,8 @@ export interface ClaudeEvent {
   trigger?: string | null;
   /** O agente (ajudante) que causou o evento; null: a conversa principal. */
   agentId?: string | null;
+  /** O que mudou na lista de passos da tarefa; null: nada. */
+  steps?: StepChange | null;
 }
 
 export type PetState =
@@ -104,6 +107,8 @@ export interface Output extends Speech {
 export interface Detail extends Speech {
   /** A conversa de que ele fala, para dizer o tamanho dela; null: nenhuma. */
   session: string | null;
+  /** Em que passo da tarefa ele está, se a barra mostra essa mesma conversa. */
+  progress?: Progress | null;
 }
 
 export interface PetOptions {
@@ -221,6 +226,13 @@ interface Ranked {
   session: Session;
 }
 
+/** A tarefa que a barra de andamento mostra. */
+interface Followed {
+  conversation: string;
+  startedAt: number;
+  progress: Progress;
+}
+
 interface SetEffect {
   kind: "set";
   state: SessionState;
@@ -256,7 +268,9 @@ function set(
 
 const attention = (message: string): SetEffect => set("lampada", "alerta", message, { intro: "acender" });
 
-function toolEffect({ toolName, detail }: ClaudeEvent): SetEffect {
+/** Mexer na lista de passos não é uma atividade: não troca o que o Claude está fazendo. */
+function toolEffect({ toolName, detail, steps }: ClaudeEvent, prev: Session | undefined): Effect {
+  if (steps != null && isBusy(prev) && !isCompacting(prev)) return { kind: "touch" };
   const anim = (toolName === null ? undefined : TOOL_ANIMS.get(toolName)) ?? "trabalhando";
   return set("trabalhando", anim, toolMessage(toolName, detail));
 }
@@ -365,7 +379,7 @@ function effectFor(ev: ClaudeEvent, prev: Session | undefined, t: number): Effec
     case "UserPromptSubmit":
       return set("pensando", "pensando", "Lendo seu pedido...", { startsTurn: true, failures: 0 });
     case "PreToolUse":
-      return toolEffect(ev);
+      return toolEffect(ev, prev);
     case "SubagentStart":
       return set("trabalhando", "ajudantes", HELPERS_MESSAGE);
     case "SubagentStop":
@@ -423,7 +437,8 @@ export function isClaudeEvent(value: unknown): value is ClaudeEvent {
     typeof v.receivedAt === "number" &&
     (v.project === undefined || nullableText(v.project)) &&
     (v.trigger === undefined || nullableText(v.trigger)) &&
-    (v.agentId === undefined || nullableText(v.agentId))
+    (v.agentId === undefined || nullableText(v.agentId)) &&
+    (v.steps === undefined || v.steps === null || isStepChange(v.steps))
   );
 }
 
@@ -457,6 +472,7 @@ export class PetMachine {
   private readonly sessions = new Map<string, Session>();
   private readonly roster: HelperRoster;
   private readonly ready = new ReadyTasks();
+  private readonly steps = new TaskSteps();
   /** A pasta em que cada conversa começou: a dos eventos muda quando o Claude entra em outra. */
   private readonly projects = new Map<string, string>();
   /** A conta das conversas esquecidas no meio de uma tarefa (um comando longo, uma aprovação que demorou). */
@@ -586,6 +602,15 @@ export class PetMachine {
     return this.ready.setTokens(task, tokens) ? this.tick() : null;
   }
 
+  /**
+   * Quanto falta na tarefa que o usuário pediu por último, entre as que andam e têm uma lista de passos.
+   * Não alterna entre as conversas a cada evento. null: não há o que mostrar.
+   */
+  progress(): Progress | null {
+    const followed = this.followed();
+    return followed && { done: followed.progress.done, total: followed.progress.total };
+  }
+
   /** O que o mascote está fazendo e há quanto tempo, para quem quer saber. null durante um erro, que tem o próprio aviso. */
   detail(): Detail | null {
     const t = this.now();
@@ -623,6 +648,7 @@ export class PetMachine {
       this.pausedTurns.clear();
       this.roster.clear();
       this.ready.clear();
+      this.steps.clear();
       this.lastSpeech = { message: null };
     }
     if (isBack) {
@@ -661,7 +687,29 @@ export class PetMachine {
   }
 
   private detailOf({ key, session }: Ranked, message: string): Detail {
-    return { message, title: session.project ?? undefined, session: conversationOf(key) };
+    const conversation = conversationOf(key);
+    const progress = this.followed()?.conversation === conversation ? this.progress() : null;
+    return { message, title: session.project ?? undefined, session: conversation, progress };
+  }
+
+  private followed(): Followed | null {
+    const t = this.now();
+    if (isAsleep(this.view().state)) return null;
+    let newest: Followed | null = null;
+    for (const [conversation, session] of this.sessions) {
+      const progress = this.steps.progress(conversation);
+      if (progress === null || !this.isUnderway(conversation, session, progress.finished, t)) continue;
+      const startedAt = session.taskStartedAt ?? session.since;
+      if (newest === null || startedAt > newest.startedAt) newest = { conversation, startedAt, progress };
+    }
+    return newest;
+  }
+
+  /** A tarefa anda até o fim do turno, mesmo esperando o usuário ou os ajudantes; a que acabou inteira, enquanto ele comemora. */
+  private isUnderway(conversation: string, session: Session, finished: boolean, t: number): boolean {
+    if (finished) return session.state === "comemorando" && t - session.since < this.options.celebrateMs;
+    if (session.turnStartedAt === null) return false;
+    return t - session.lastEventAt < this.staleAfter(session) || this.roster.working(t, conversation).length > 0;
   }
 
   /** O que o Claude faz agora, como o mascote diria. O tropeço é um aviso, não uma atividade. */
@@ -681,6 +729,8 @@ export class PetMachine {
     if (effect === null) return null;
     this.sessions.delete(unownedKey(session));
     this.settleHelpers(ev.event, session, prev, t);
+    if (ev.event === "UserPromptSubmit") this.steps.pause(session);
+    if (ev.steps != null) this.steps.apply(session, ev.steps);
     return { key: session, effect, project };
   }
 
@@ -702,6 +752,7 @@ export class PetMachine {
     const turnMs = t - (turn?.turnStartedAt ?? t);
     const keepsTurn = this.roster.working(t, session).length > 0;
     const workedMs = (turn?.workedMs ?? 0) + (keepsTurn ? 0 : turnMs);
+    if (!keepsTurn) this.steps.finish(session);
     const isReady = !keepsTurn && workedMs >= this.options.readyTurnMs;
     if (isReady) {
       const startedAt = turn?.taskStartedAt ?? t - workedMs;
@@ -863,6 +914,7 @@ export class PetMachine {
     this.dropRequests(key);
     this.roster.forget(key);
     this.ready.drop(key);
+    this.steps.drop(key);
     this.projects.delete(key);
     if (this.sessions.size > 0) return null;
     // Sem sessões: dorme na hora, com o "Tchau!" no balão por `goodbyeMs`.
@@ -913,15 +965,21 @@ export class PetMachine {
 
   /** Estado da sessão considerando expiração (comemorando/erro), lâmpada já vista e inatividade. */
   private effective(session: Session, t: number): SessionView {
-    const { celebrateMs, errorMs, sleepAfterMs, staleLampMs, staleWorkMs } = this.options;
+    const { celebrateMs, errorMs } = this.options;
     const age = t - session.since;
     const expired =
       session.acknowledged ||
       (session.state === "comemorando" && age >= celebrateMs) ||
       (session.state === "erro" && age >= errorMs);
-    const staleAfter = isBusy(session) ? staleWorkMs : session.state === "lampada" ? staleLampMs : sleepAfterMs;
-    if (expired || t - session.lastEventAt >= staleAfter) return IDLE;
+    if (expired || t - session.lastEventAt >= this.staleAfter(session)) return IDLE;
     return { state: session.state, anim: session.anim, message: session.message };
+  }
+
+  /** Sem eventos por este tempo, o que a sessão fazia não vale mais. */
+  private staleAfter(session: Session): number {
+    const { sleepAfterMs, staleLampMs, staleWorkMs } = this.options;
+    if (isBusy(session)) return staleWorkMs;
+    return session.state === "lampada" ? staleLampMs : sleepAfterMs;
   }
 
   private withSleep(idle: View, t: number): View {

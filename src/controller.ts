@@ -28,9 +28,11 @@ import {
   restOf,
   SLEEPING_HINT,
 } from "./presentation";
+import type { ProgressStyle } from "./progressBar";
 import type { ReadyTask } from "./readyTasks";
 import type { Scheduler } from "./sprite";
-import { type AnimName, type ClaudeEvent, isAsleep, type Output, type PetMachine } from "./stateMachine";
+import { type AnimName, type ClaudeEvent, type Detail, isAsleep, type Output, type PetMachine } from "./stateMachine";
+import type { Progress } from "./taskSteps";
 
 export interface PetView {
   play(anim: AnimName): void;
@@ -42,6 +44,8 @@ export interface PetView {
   setHelpers(helpers: readonly Helper[], animated: boolean): void;
   /** A bandeirinha de tarefa pronta ao lado do pet. `animated: false`: já aparece erguida. */
   setFlag(up: boolean, animated: boolean): void;
+  /** Quanto falta na tarefa, embaixo dos pés dele; null: nada a mostrar. */
+  setProgress(progress: Progress | null): void;
 }
 
 export interface BubbleView {
@@ -65,6 +69,9 @@ export const NOTHING_YET_MESSAGE = "Ainda não recebi nada do Claude Code.";
 export const FOCUS_CLICK_COOLDOWN_MS = 600;
 /** Quanto fica no balão a resposta a um clique ou um aviso do app. */
 export const REPLY_BUBBLE_MS = 6_000;
+/** O que ele mostra a quem acabou de escolher outro jeito de ver o andamento e não tem uma tarefa com passos. */
+export const EXAMPLE_PROGRESS: Progress = { done: 1, total: 3 };
+export const EXAMPLE_MESSAGE = "É assim que vou mostrar quanto falta na tarefa";
 /** O aviso do fim da tarefa pode chegar antes de o Claude Code gravar a última resposta: a conta espera por ela. */
 export const TASK_COUNT_DELAY_MS = 400;
 
@@ -83,7 +90,11 @@ export class PetController {
   /** Até quando o balão é a resposta a um clique ou um aviso do app que some sozinho; null: não é. */
   private replyUntil: number | null = null;
   /** O aviso do próprio app que está no balão; null: não é um. */
-  private notified: { error: boolean } | null = null;
+  private notified: { message: string; error: boolean } | null = null;
+  /** Como o usuário quer ver o andamento; null: as configurações ainda não chegaram. */
+  private progressStyle: ProgressStyle | null = null;
+  /** Até quando mostrar o exemplo de andamento. Ele acaba antes se o balão que o explica muda. */
+  private exampleUntil = Number.NEGATIVE_INFINITY;
   private readonly hover: HoverDetail;
   private readonly petting = new PettingDetector();
   private readonly life: IdleLife;
@@ -101,7 +112,7 @@ export class PetController {
     this.life = new IdleLife(now, date);
     this.hover = new HoverDetail(
       {
-        detail: () => (this.canDetail() ? this.machine.detail() : null),
+        detail: () => (this.canDetail() ? this.detail() : null),
         show: (speech) => this.showBubble(bubbleForHover(speech, this.prefs)),
         hide: () => this.showLampOrNothing(),
         conversationTokens: (session) => this.actions.conversationTokens(session),
@@ -237,6 +248,22 @@ export class PetController {
     this.life.setBirthday(birthday);
   }
 
+  /** Quem escolhe outro jeito de ver o andamento já vê como fica: na tarefa de agora ou num exemplo. */
+  setProgressStyle(style: ProgressStyle): void {
+    const isChoice = this.progressStyle !== null && this.progressStyle !== style;
+    this.progressStyle = style;
+    if (!isChoice) return;
+    this.endHover();
+    this.exampleUntil = Number.NEGATIVE_INFINITY;
+    if (style !== "nenhum" && !this.tour.running && this.machine.progress() === null) {
+      if (this.notified?.error !== true) this.notice(EXAMPLE_MESSAGE, { error: false });
+      this.exampleUntil = this.now() + REPLY_BUBBLE_MS;
+    } else if (style === "nenhum" && this.notified?.message === EXAMPLE_MESSAGE) {
+      this.showLampOrNothing();
+    }
+    this.showProgress();
+  }
+
   /**
    * Aviso do próprio app (não vem do Claude Code): aparece no balão mesmo desligado ou em "Não perturbe".
    * Só os erros vão para o leitor de tela, e não em "Não perturbe".
@@ -244,7 +271,7 @@ export class PetController {
   notice(message: string, { error }: { error: boolean }): void {
     this.hover.dismiss();
     this.say(message, { sticky: error, announce: error && !this.prefs.naoPerturbe });
-    this.notified = { error };
+    this.notified = { message, error };
     if (!error) this.replyUntil = this.now() + REPLY_BUBBLE_MS;
   }
 
@@ -276,7 +303,7 @@ export class PetController {
   }
 
   /**
-   * O que vai com o mascote: o enfeite (o do dia, se não for outro), os ajudantes e a bandeirinha.
+   * O que vai com o mascote: o enfeite (o do dia, se não for outro), os ajudantes, a bandeirinha e o andamento.
    * No "Não perturbe" os ajudantes e a bandeirinha não se mexem para chegar nem sair.
    */
   private showCompany(costume: Costume | null = costumeFor(this.date())): void {
@@ -284,6 +311,18 @@ export class PetController {
     this.view.setCostume(costume);
     this.view.setHelpers(this.machine.helpers(), animated);
     this.view.setFlag(this.machine.hasFlag(), animated);
+    this.showProgress();
+  }
+
+  private showProgress(): void {
+    const example = this.now() < this.exampleUntil ? EXAMPLE_PROGRESS : null;
+    this.view.setProgress(this.machine.progress() ?? example);
+  }
+
+  /** Quem não quer ver o andamento também não o vê no balão. */
+  private detail(): Detail | null {
+    const detail = this.machine.detail();
+    return this.progressStyle === "nenhum" ? detail && { ...detail, progress: null } : detail;
   }
 
   /** `bubble` null: o balão fica como está. */
@@ -350,6 +389,7 @@ export class PetController {
   private say(message: string | null, options: BubbleOptions): void {
     this.notified = null;
     this.replyUntil = null;
+    this.exampleUntil = Number.NEGATIVE_INFINITY;
     this.bubble.show(message, options);
   }
 

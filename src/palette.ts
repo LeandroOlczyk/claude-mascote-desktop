@@ -28,3 +28,9 @@ export function recolor(rgba: Uint8ClampedArray, color: BodyColor): void {
     if (replacement !== undefined) rgba.set(replacement, i);
   }
 }
+
+/** O tom do corpo em CSS, clareado em direção ao branco (0: como ele é; 1: branco). */
+export function bodyTone(color: BodyColor, lighten: number): string {
+  const [body] = TONES[color];
+  return `rgb(${body.map((channel) => Math.round(channel + (255 - channel) * lighten)).join(", ")})`;
+}

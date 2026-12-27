@@ -40,6 +40,10 @@ Ele foi feito para informar sem distrair: nada fica piscando, os balões do dia 
 
 **Bichinhos pequenos** são os ajudantes que o Claude chama, um para cada agente. Eles trabalham ao lado dele e vão embora quando terminam. Cabem três; um "+2" quer dizer que há mais dois.
 
+<img src="docs/img/andamento.png" width="432" alt="O andamento da tarefa embaixo do ClaudePet, em blocos, em contagem e em porcentagem">
+
+**O andamento da tarefa** aparece embaixo dos pés dele quando o Claude divide o trabalho em passos. Você escolhe no menu: blocos, contagem ("2/3"), porcentagem ou não mostrar.
+
 Em tarefas de 5 minutos ou mais, uma **bandeirinha quadriculada** fica ao lado dele até você ver o resultado. O balão diz quanto tempo levou e quantos tokens gastou.
 
 ## O que você pode fazer
@@ -48,10 +52,10 @@ Em tarefas de 5 minutos ou mais, uma **bandeirinha quadriculada** fica ao lado d
 |---|---|
 | Um clique | Ele repete a última mensagem ou traz a janela que está esperando você. |
 | Dois cliques, com ele dormindo | Ele acorda. |
-| Parar o mouse em cima dele | O balão mostra o que ele está fazendo, há quanto tempo e o tamanho da conversa. |
+| Parar o mouse em cima dele | O balão mostra o que ele está fazendo, há quanto tempo, em que passo está e o tamanho da conversa. |
 | Passar o mouse de um lado para o outro | É um carinho: ele solta um coração, até dormindo. |
 | Segurar e arrastar | Muda de lugar. Perto de um canto da tela, ele gruda. |
-| Botão direito | Abre o menu: cor, tamanho, canto, "Não perturbe", seu aniversário e outros. |
+| Botão direito | Abre o menu: cor, tamanho, canto, andamento da tarefa, "Não perturbe", seu aniversário e outros. |
 
 <img src="docs/img/cores.png" width="480" alt="O ClaudePet nas cinco cores: terracota, azul, verde, lilás e rosa">
 

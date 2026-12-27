@@ -39,6 +39,8 @@ describe("parseSettings", () => {
 
   it.each([
     ["não é objeto", "x", /configurações/],
+    ["andamento desconhecido", { ...DEFAULT_SETTINGS, andamento: "barra" }, /andamento/],
+    ["andamento ausente", { ...DEFAULT_SETTINGS, andamento: undefined }, /andamento/],
     ["aniversário em texto", { ...DEFAULT_SETTINGS, aniversario: "15/03" }, /aniversario/],
     ["aniversário no mês 13", { ...DEFAULT_SETTINGS, aniversario: { dia: 1, mes: 13 } }, /mes/],
     ["aniversário no dia 0", { ...DEFAULT_SETTINGS, aniversario: { dia: 0, mes: 1 } }, /dia/],

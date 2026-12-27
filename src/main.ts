@@ -59,7 +59,7 @@ async function start(): Promise<void> {
   const settings = new SettingsApplier(
     {
       loadSkin: backend.loadSkin,
-      showSkin: (skin, layout, scale, color) => sprite.setSkin(skin, layout, scale, color),
+      showSkin: (skin, layout, scale, color, progress) => sprite.setSkin(skin, layout, scale, color, progress),
       setAlignment: ({ vertical, horizontal }) => {
         pet.dataset.vertical = vertical;
         pet.dataset.horizontal = horizontal;

@@ -1,9 +1,9 @@
 // Os detalhes que aparecem no balão enquanto o cursor fica em cima do mascote: o que ele faz, há quanto
-// tempo e o tamanho da conversa. Só cuida deles: quem decide o que vence o quê no balão é o controller.ts.
+// tempo, em que passo da tarefa está e o tamanho da conversa. Só cuida deles: quem decide o que vence o quê no balão é o controller.ts.
 
 import { HoverIntent } from "./interaction";
 import type { Point } from "./json";
-import { conversationSize, type Speech } from "./messages";
+import { detailNote, type Speech } from "./messages";
 import type { Scheduler } from "./sprite";
 import type { Detail } from "./stateMachine";
 
@@ -58,7 +58,7 @@ export class HoverDetail {
       return;
     }
     const { message, title } = detail;
-    const speech = { message, title, note: detail.note ?? this.sizeNote(detail.session) };
+    const speech = { message, title, note: detail.note ?? detailNote(detail.progress ?? null, this.sizeOf(detail.session)) };
     if (this.shown !== null && isSameSpeech(speech, this.shown)) return;
     this.shown = speech;
     this.ports.show(speech);
@@ -75,11 +75,10 @@ export class HoverDetail {
     this.sizes = new Map();
   }
 
-  private sizeNote(session: string | null): string | undefined {
-    if (session === null) return undefined;
+  private sizeOf(session: string | null): number | null {
+    if (session === null) return null;
     if (!this.sizes.has(session)) void this.measure(session);
-    const tokens = this.sizes.get(session) ?? null;
-    return tokens === null ? undefined : conversationSize(tokens);
+    return this.sizes.get(session) ?? null;
   }
 
   private async measure(session: string): Promise<void> {

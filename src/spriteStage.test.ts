@@ -8,6 +8,7 @@ import sheetJson from "../skins/claude/sheet.json?raw";
 import skinJson from "../skins/claude/skin.json?raw";
 import { computeLayout } from "./layout";
 import type { BodyColor } from "./palette";
+import type { ProgressStyle } from "./progressBar";
 import { assembleSkin, type LoadedSkin } from "./skin";
 import { Sprite } from "./sprite";
 import { ANIM_CATALOG } from "./stateMachine";
@@ -23,15 +24,18 @@ const parsed = assembleSkin({
 if (parsed.common === null) throw new Error("_comum inválido");
 const image = (name: string) => ({ name, naturalWidth: 1, naturalHeight: 1 }) as unknown as HTMLImageElement;
 const skin: LoadedSkin = { ...parsed, image: image("corpo"), common: { ...parsed.common, image: image("objetos") } };
-const layout = computeLayout(skin.config, skin.common, "left");
+const layout = computeLayout(skin.config, skin.common, "left", false);
 
 /** "tag:quadro" de cada retângulo da planilha de objetos. */
 const objectNames = new Map<string, string>(
   [...parsed.common.animations].flatMap(([tag, frames]) => frames.map((f, i) => [`${f.x},${f.y}`, `${tag}:${i}`] as const)),
 );
 
+type Filled = { color: string; x: number; y: number; w: number; h: number };
 type Drawn = { source: { name: string; color?: string }; at: string; to: string };
 let drawn: Drawn[];
+/** Os retângulos pintados no último desenho: o andamento da tarefa. */
+let filled: Filled[];
 let sprite: Sprite;
 let paintedCanvases: number;
 
@@ -44,7 +48,14 @@ const objects = (): string[] =>
 
 const context = (canvas: { name: string }) => ({
   canvas,
-  clearRect: () => (drawn = []),
+  fillStyle: "",
+  clearRect: () => {
+    drawn = [];
+    filled = [];
+  },
+  fillRect(x: number, y: number, w: number, h: number) {
+    filled.push({ color: this.fillStyle, x, y, w, h });
+  },
   drawImage: (source: Drawn["source"], x: number, y: number, _w?: number, _h?: number, toX?: number, toY?: number) => {
     // Copiar uma imagem para um canvas novo (pintar, montar a máscara): o canvas passa a ser ela.
     if (canvas.name === "novo") canvas.name = source.name;
@@ -63,7 +74,7 @@ function fakeCanvas(name: string): HTMLCanvasElement {
   return canvas as unknown as HTMLCanvasElement;
 }
 
-const show = (color: BodyColor = "terracota", scale = 3) => sprite.setSkin(skin, layout, scale, color);
+const show = (color: BodyColor = "terracota", scale = 3) => sprite.setSkin(skin, layout, scale, color, "blocos");
 const pass = (ms: number) => vi.advanceTimersByTime(ms);
 
 beforeEach(() => {
@@ -71,6 +82,7 @@ beforeEach(() => {
   vi.stubGlobal("window", globalThis);
   vi.stubGlobal("document", { createElement: () => fakeCanvas("novo") });
   drawn = [];
+  filled = [];
   paintedCanvases = 0;
   sprite = new Sprite(fakeCanvas("tela"));
   show();
@@ -169,7 +181,7 @@ describe("notebook abrindo e fechando", () => {
 
   it("sem os objetos compartilhados, trabalha só com o corpo", () => {
     sprite.play("trabalhando");
-    sprite.setSkin({ ...skin, common: null }, layout, 3, "azul");
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "azul", "blocos");
     expect(drawn.map(({ source }) => source.name)).toEqual(["corpo"]);
     sprite.play("ocioso");
     sprite.play("trabalhando");
@@ -242,7 +254,7 @@ describe("enfeites", () => {
 
   it("numa skin que não diz onde está a cabeça, fica parado no ponto dela, mais baixo ao dormir", () => {
     const animations = new Map([...skin.animations].map(([tag, frames]) => [tag, frames.map(({ head: _head, ...frame }) => frame)]));
-    sprite.setSkin({ ...skin, animations }, layout, 3, "terracota");
+    sprite.setSkin({ ...skin, animations }, layout, 3, "terracota", "blocos");
     sprite.setCostume("gorro");
     pass(1_400);
     expect(place("gorro")).toEqual([8, 16]);
@@ -252,7 +264,7 @@ describe("enfeites", () => {
 
   it("numa skin sem a cena, fica só o corpo (e o chapéu das festas)", () => {
     const tags = new Map([...skin.config.tags].filter(([anim]) => anim !== "borboleta" && anim !== "aniversario"));
-    sprite.setSkin({ ...skin, config: { ...skin.config, tags } }, layout, 3, "terracota");
+    sprite.setSkin({ ...skin, config: { ...skin.config, tags } }, layout, 3, "terracota", "blocos");
     sprite.play("borboleta");
     expect(objects()).toEqual([]);
     sprite.play("aniversario");
@@ -262,9 +274,64 @@ describe("enfeites", () => {
   });
 
   it("sem os objetos compartilhados não há enfeite", () => {
-    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota");
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota", "blocos");
     sprite.setCostume("gorro");
     expect(objects()).toEqual([]);
+  });
+});
+
+describe("andamento da tarefa", () => {
+  const withProgress = computeLayout(skin.config, skin.common, "left", true);
+  const use = (style: ProgressStyle, color: BodyColor = "terracota") =>
+    sprite.setSkin(skin, style === "nenhum" ? layout : withProgress, 3, color, style);
+  const DONE = "rgb(217, 119, 87)";
+
+  it("aparece embaixo do corpo, acompanha a tarefa e some", () => {
+    use("blocos");
+    expect(filled).toEqual([]);
+    sprite.setProgress({ done: 1, total: 3 });
+    expect(filled.every(({ x, y }) => x >= withProgress.body[0] && y >= withProgress.body[1] + 48)).toBe(true);
+    expect(filled.filter(({ color }) => color === DONE)).toHaveLength(1);
+    sprite.setProgress({ done: 3, total: 3 });
+    expect(filled.filter(({ color }) => color === DONE)).toHaveLength(3);
+    sprite.setProgress(null);
+    expect(filled).toEqual([]);
+  });
+
+  it("segue a animação sem um timer próprio, e só redesenha quando o número muda", () => {
+    use("contagem");
+    sprite.setProgress({ done: 1, total: 3 });
+    const timers = vi.getTimerCount();
+    drawn = [];
+    sprite.setProgress({ done: 1, total: 3 });
+    expect(drawn).toEqual([]);
+    sprite.play("martelando");
+    pass(2_000);
+    expect(filled.length).toBeGreaterThan(0);
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(timers);
+  });
+
+  it("usa a cor do corpo, e trocar de versão ou de cor vale na hora", () => {
+    use("blocos");
+    sprite.setProgress({ done: 1, total: 3 });
+    const inBlocks = filled;
+    use("porcentagem", "azul");
+    expect(filled).not.toEqual(inBlocks);
+    expect(filled.map(({ color }) => color)).toContain("rgb(91, 155, 213)");
+    expect(filled.map(({ color }) => color)).not.toContain(DONE);
+  });
+
+  it("em \"Não mostrar\" não desenha nada", () => {
+    use("nenhum");
+    sprite.setProgress({ done: 1, total: 3 });
+    expect(filled).toEqual([]);
+  });
+
+  it("não recebe cliques", () => {
+    use("blocos");
+    sprite.setProgress({ done: 1, total: 3 });
+    const bar = withProgress.progress;
+    expect(sprite.hitTest(((bar?.x ?? 0) + 24) * 3, ((bar?.y ?? 0) + 3) * 3)).toBe(false);
   });
 });
 
@@ -290,7 +357,7 @@ describe("ajudantes", () => {
     pass(3_000);
     show("azul");
     expect(names()).toEqual(["ajudante_pensando", "corpo"]);
-    sprite.setSkin(skin, computeLayout(skin.config, skin.common, "right"), 3, "azul");
+    sprite.setSkin(skin, computeLayout(skin.config, skin.common, "right", false), 3, "azul", "blocos");
     expect(names()).toEqual(["ajudante_pensando", "corpo"]);
   });
 
@@ -301,7 +368,7 @@ describe("ajudantes", () => {
   });
 
   it("sem os objetos compartilhados não aparecem", () => {
-    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota");
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota", "blocos");
     sprite.setHelpers([{ id: "a", activity: "pensando" }], true);
     expect(names()).toEqual(["corpo"]);
   });
@@ -310,8 +377,8 @@ describe("ajudantes", () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const animations = new Map([...skin.common!.animations].filter(([tag]) => tag !== "ajudante_acenando"));
     const incomplete = { ...skin, common: { ...skin.common!, animations } };
-    sprite.setSkin(incomplete, layout, 3, "terracota");
-    sprite.setSkin(incomplete, layout, 4, "terracota");
+    sprite.setSkin(incomplete, layout, 3, "terracota", "blocos");
+    sprite.setSkin(incomplete, layout, 4, "terracota", "blocos");
     sprite.setHelpers([{ id: "a", activity: "pensando" }], true);
     sprite.play("alerta");
     expect(names()).toEqual(["corpo", "lampada"]);
@@ -356,13 +423,13 @@ describe("bandeirinha de tarefa pronta", () => {
     expect(names()[0]).toBe("bandeira:0");
     show("azul", 4);
     expect(names()[0]).toBe("bandeira:0");
-    sprite.setSkin({ ...skin }, layout, 3, "azul");
+    sprite.setSkin({ ...skin }, layout, 3, "azul", "blocos");
     sprite.setHelpers([{ id: "a", activity: "pensando" }], false);
     expect(names().slice(0, 3)).toEqual(["bandeira:0", "ajudante_pensando:0", "corpo"]);
   });
 
   it("sem a arte dela, não aparece", () => {
-    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota");
+    sprite.setSkin({ ...skin, common: null }, layout, 3, "terracota", "blocos");
     sprite.setFlag(true, true);
     expect(names()).toEqual(["corpo"]);
     show();
@@ -373,9 +440,9 @@ describe("bandeirinha de tarefa pronta", () => {
     // Sem poder ler os pixels, vale o quadro inteiro.
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
-    const side = computeLayout({ ...skin.config, quadro: [48, 48] }, skin.common, "left");
+    const side = computeLayout({ ...skin.config, quadro: [48, 48] }, skin.common, "left", false);
     const flag = { ...side.flag!, x: side.flag!.x - 20 }; // fora do quadro do corpo, para não confundir os dois
-    sprite.setSkin({ ...skin }, { ...side, flag }, 3, "terracota");
+    sprite.setSkin({ ...skin }, { ...side, flag }, 3, "terracota", "blocos");
     const at = [(flag.x + 4) * 3, (flag.y + 10) * 3] as const;
     expect(sprite.hitTest(...at)).toBe(false);
     sprite.setFlag(true, false);
