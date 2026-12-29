@@ -143,7 +143,7 @@ describe("bubbleForHover", () => {
   const speech = { message: "Pensando, há 5 s", title: "loja", note: "Conversa: 85 mil tokens" };
 
   it("fica enquanto o cursor estiver em cima, sem ser anunciado", () => {
-    expect(bubbleForHover(speech, ON)).toMatchObject({ ...speech, sticky: true, announce: false, throttled: false });
+    expect(bubbleForHover(speech, ON)).toMatchObject({ ...speech, sticky: true, live: true, announce: false, throttled: false });
   });
 
   it("vale com o balão desligado, e não no não perturbe", () => {

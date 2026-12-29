@@ -8,6 +8,8 @@ class FakeElement {
   className = "";
   textContent = "";
   children: FakeElement[] = [];
+  readonly vars = new Map<string, string>();
+  readonly style = { setProperty: (name: string, value: string) => void this.vars.set(name, value) };
   replaceChildren(...children: FakeElement[]): void {
     this.children = children;
   }
@@ -35,6 +37,43 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("lugar do balão", () => {
+  const spot = (above: number) => ({ above, below: 0, left: 288, right: 81 });
+  const above = () => element.vars.get("--above");
+  const LIVE = { sticky: true, announce: false, live: true };
+
+  it("vai para o CSS, aberto ou fechado", () => {
+    bubble.place(spot(72));
+    expect(Object.fromEntries(element.vars)).toEqual({ "--above": "72px", "--below": "0px", "--left": "288px", "--right": "81px" });
+    bubble.show("Pronto!", { sticky: false, announce: false });
+    bubble.place(spot(9));
+    bubble.place(spot(72));
+    expect(above()).toBe("72px");
+  });
+
+  it("com os detalhes do mouse abertos, só se afasta; o balão seguinte volta a encostar", () => {
+    bubble.place(spot(72));
+    bubble.show("Editando a.ts, há 1 s", LIVE);
+    bubble.place(spot(39));
+    expect(above()).toBe("39px");
+    bubble.show("Procurando nos arquivos, há 1 s", LIVE);
+    bubble.place(spot(72));
+    expect(above()).toBe("39px");
+    bubble.show("Pronto!", { sticky: false, announce: false });
+    expect(above()).toBe("72px");
+  });
+
+  it("fechados os detalhes, os próximos já abrem encostados", () => {
+    bubble.place(spot(9));
+    bubble.show("Pesquisando na internet, há 1 s", LIVE);
+    bubble.place(spot(72));
+    bubble.show(null, LIVE);
+    expect(above()).toBe("72px");
+    bubble.show("Pensando, há 1 s", LIVE);
+    expect(above()).toBe("72px");
+  });
 });
 
 describe("Bubble", () => {

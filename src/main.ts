@@ -71,6 +71,7 @@ async function start(): Promise<void> {
   const pointer = bindPointer(document, sprite, controller, backend);
 
   followReducedMotion(sprite);
+  sprite.onBubbleSpot((spot) => bubble.place(spot));
   controller.start();
   window.setInterval(() => controller.tick(), TICK_MS);
 

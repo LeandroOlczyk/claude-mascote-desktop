@@ -40,9 +40,14 @@ body {
 
 .bubble {
   position: relative;
+  /* O lugar vem do bubble.ts: quanto o balão pode entrar no canvas sem cobrir nada, e a distância do meio do corpo às bordas. */
+  --above: 0px;
+  --below: 0px;
+  --left: 40px;
+  --right: 40px;
   box-sizing: border-box;
+  width: max-content;
   max-width: 220px;
-  margin: 0 8px;
   padding: 6px 10px;
   border: 1px solid rgba(0, 0, 0, 0.2);
   border-radius: 12px;
@@ -52,6 +57,7 @@ body {
   overflow-wrap: anywhere;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   animation: bubble-in 150ms ease-out;
+  transition: margin 160ms ease-out;
 }
 
 /* Visualmente oculto, mas lido por leitores de tela (região aria-live). */
@@ -107,20 +113,31 @@ body {
   display: none;
 }
 
-/* Distância do sprite, do lado em que ele está. */
+/* Distância do que está desenhado, do lado em que ele está: os 10 px do rabinho. */
 #pet:not([data-vertical="top"]) .bubble {
-  margin-bottom: 10px;
+  margin-bottom: calc(10px - var(--above));
 }
 
 #pet[data-vertical="top"] .bubble {
-  margin-top: 10px;
+  margin-top: calc(10px - var(--below));
 }
 
-/* Rabinho apontando para o mascote: embaixo e à direita por padrão. */
+/* Centrado no corpo, até onde a borda da janela deixa (sobram 8 px). */
+#pet:not([data-horizontal="left"]) .bubble {
+  margin-right: var(--right);
+  translate: min(50%, var(--right) - 8px);
+}
+
+#pet[data-horizontal="left"] .bubble {
+  margin-left: var(--left);
+  translate: max(-50%, 8px - var(--left));
+}
+
+/* Rabinho apontando para o meio do corpo; embaixo por padrão. */
 .bubble::after {
   content: "";
   position: absolute;
-  right: 28px;
+  right: calc(min(50%, var(--right) - 8px) - 7px);
   bottom: -7px;
   width: 12px;
   height: 12px;
@@ -132,7 +149,7 @@ body {
 
 #pet[data-horizontal="left"] .bubble::after {
   right: auto;
-  left: 28px;
+  left: calc(min(50%, var(--left) - 8px) - 7px);
 }
 
 #pet[data-vertical="top"] .bubble::after {
@@ -154,5 +171,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .bubble {
     animation: none;
+    transition: none;
   }
 }

@@ -6,6 +6,7 @@ import commonSheetJson from "../skins/_comum/sheet.json?raw";
 import objectsJson from "../skins/_comum/objetos.json?raw";
 import sheetJson from "../skins/claude/sheet.json?raw";
 import skinJson from "../skins/claude/skin.json?raw";
+import type { BubbleSpot } from "./bubbleSpot";
 import { computeLayout } from "./layout";
 import type { BodyColor } from "./palette";
 import type { ProgressStyle } from "./progressBar";
@@ -22,7 +23,9 @@ const parsed = assembleSkin({
   comum: { atlas: JSON.parse(commonSheetJson), objetos: JSON.parse(objectsJson), imagem: PNG },
 });
 if (parsed.common === null) throw new Error("_comum inválido");
-const image = (name: string) => ({ name, naturalWidth: 1, naturalHeight: 1 }) as unknown as HTMLImageElement;
+/** `pixels`: a planilha, de `width` colunas, que o canvas de mentira devolve; sem ela, um pixel só. */
+const image = (name: string, pixels?: Uint8ClampedArray, width = 1) =>
+  ({ name, naturalWidth: width, naturalHeight: 1, pixels }) as unknown as HTMLImageElement;
 const skin: LoadedSkin = { ...parsed, image: image("corpo"), common: { ...parsed.common, image: image("objetos") } };
 const layout = computeLayout(skin.config, skin.common, "left", false);
 
@@ -32,7 +35,7 @@ const objectNames = new Map<string, string>(
 );
 
 type Filled = { color: string; x: number; y: number; w: number; h: number };
-type Drawn = { source: { name: string; color?: string }; at: string; to: string };
+type Drawn = { source: { name: string; color?: string; pixels?: Uint8ClampedArray; naturalWidth?: number }; at: string; to: string };
 let drawn: Drawn[];
 /** Os retângulos pintados no último desenho: o andamento da tarefa. */
 let filled: Filled[];
@@ -46,7 +49,7 @@ const objects = (): string[] =>
     .map(({ at }) => objectNames.get(at) ?? at)
     .map((name) => (name.startsWith("notebook_abrindo") ? name : (name.split(":")[0] ?? name)));
 
-const context = (canvas: { name: string }) => ({
+const context = (canvas: Drawn["source"]) => ({
   canvas,
   fillStyle: "",
   clearRect: () => {
@@ -58,10 +61,10 @@ const context = (canvas: { name: string }) => ({
   },
   drawImage: (source: Drawn["source"], x: number, y: number, _w?: number, _h?: number, toX?: number, toY?: number) => {
     // Copiar uma imagem para um canvas novo (pintar, montar a máscara): o canvas passa a ser ela.
-    if (canvas.name === "novo") canvas.name = source.name;
+    if (canvas.name === "novo") Object.assign(canvas, { name: source.name, pixels: source.pixels, naturalWidth: source.naturalWidth });
     else drawn.push({ source, at: `${x},${y}`, to: `${toX},${toY}` });
   },
-  getImageData: () => ({ data: new Uint8ClampedArray([0xd9, 0x77, 0x57, 255]), width: 1, height: 1 }),
+  getImageData: () => ({ data: canvas.pixels ?? new Uint8ClampedArray([0xd9, 0x77, 0x57, 255]), width: canvas.naturalWidth ?? 1, height: 1 }),
   putImageData: ({ data }: { data: Uint8ClampedArray }) => {
     paintedCanvases++;
     Object.assign(canvas, { color: [...data.slice(0, 3)].join() });
@@ -332,6 +335,87 @@ describe("andamento da tarefa", () => {
     sprite.setProgress({ done: 1, total: 3 });
     const bar = withProgress.progress;
     expect(sprite.hitTest(((bar?.x ?? 0) + 24) * 3, ((bar?.y ?? 0) + 3) * 3)).toBe(false);
+  });
+});
+
+describe("onde o balão encosta", () => {
+  /** Uma planilha em que cada quadro tem desenho só nas linhas que `rowsOf` diz. */
+  function sheet(name: string, atlas: string, animations: LoadedSkin["animations"], rowsOf: (tag: string, h: number) => [number, number]) {
+    const { w, h } = JSON.parse(atlas).meta.size as { w: number; h: number };
+    const pixels = new Uint8ClampedArray(w * h * 4);
+    for (const [tag, frames] of animations) {
+      for (const frame of frames) {
+        const [top, bottom] = rowsOf(tag, frame.h);
+        for (let y = top; y < bottom; y++) pixels[((frame.y + y) * w + frame.x) * 4 + 3] = 255;
+      }
+    }
+    return image(name, pixels, w);
+  }
+  const drawnSkin: LoadedSkin = {
+    ...skin,
+    image: sheet("corpo", sheetJson, skin.animations, (tag) => (tag === "jump" ? [17, 46] : [26, 46])),
+    common: { ...parsed.common!, image: sheet("objetos", commonSheetJson, parsed.common!.animations, (_tag, h) => [0, h]) },
+  };
+  const tall = computeLayout(skin.config, skin.common, "left", true);
+  let spots: BubbleSpot[];
+  const spot = () => spots.at(-1);
+
+  beforeEach(() => {
+    spots = [];
+    sprite = new Sprite(fakeCanvas("tela"));
+    sprite.onBubbleSpot((next) => spots.push(next));
+    sprite.setSkin(drawnSkin, tall, 3, "terracota", "blocos");
+  });
+
+  it("sem nada na cabeça, encosta nela; o meio do corpo é o do quadro", () => {
+    expect(spots).toEqual([{ above: 72, below: 27, left: 288, right: 81 }]);
+  });
+
+  it("não se mexe com os quadros da animação, nem quando a seguinte ocupa o mesmo lugar", () => {
+    sprite.play("trabalhando");
+    pass(5_000);
+    sprite.play("pensando");
+    pass(5_000);
+    expect(spots).toHaveLength(1);
+  });
+
+  it("sobe para a lâmpada e para o pulo, e volta", () => {
+    sprite.play("alerta");
+    expect(spot()?.above).toBeLessThan(72);
+    sprite.playIntro("pulo", "ocioso");
+    expect(spot()?.above).toBe(45);
+    pass(3_000);
+    expect(spot()?.above).toBe(72);
+  });
+
+  it("respeita o enfeite, a bandeirinha e o andamento da tarefa", () => {
+    sprite.setCostume("chapeu");
+    expect(spot()?.above).toBeLessThan(45);
+    sprite.setCostume(null);
+    sprite.setFlag(true, false);
+    expect(spot()?.above).toBe((tall.flag!.y - 2) * 3);
+    sprite.setFlag(false, false);
+    expect(spot()).toMatchObject({ above: 72, below: 27 });
+    sprite.setProgress({ done: 1, total: 3 });
+    expect(spot()?.below).toBe(3);
+    sprite.setProgress(null);
+    expect(spot()?.below).toBe(27);
+  });
+
+  it("fica acima dos ajudantes e do selo +N", () => {
+    const crew = (count: number) => Array.from({ length: count }, (_unused, i) => ({ id: `${i}`, activity: "pensando" as const }));
+    sprite.setHelpers(crew(4), false);
+    expect(spot()?.above).toBe((tall.body[1] + 48 - 24 - 4 - 2) * 3);
+    sprite.setHelpers(crew(3), false);
+    expect(spot()?.above).toBe((tall.body[1] + 48 - 24 - 2) * 3);
+  });
+
+  it("sem poder ler os pixels, fica fora do canvas", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("document", { createElement: () => ({ getContext: () => null }) });
+    sprite.setSkin({ ...drawnSkin }, tall, 3, "terracota", "blocos");
+    expect(spot()).toMatchObject({ above: 0, below: 0 });
+    vi.restoreAllMocks();
   });
 });
 

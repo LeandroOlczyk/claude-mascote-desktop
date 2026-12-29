@@ -68,7 +68,11 @@ export function bubbleForClick({ message, title, note }: Speech, prefs: Prefs): 
  * Os detalhes de quem para o cursor em cima do mascote: ficam enquanto ele estiver lá.
  * Como o clique, valem com o balão desligado, e não no "Não perturbe".
  */
-export const bubbleForHover = (speech: Speech, prefs: Prefs): BubblePlan => ({ ...bubbleForClick(speech, prefs), sticky: true });
+export const bubbleForHover = (speech: Speech, prefs: Prefs): BubblePlan => ({
+  ...bubbleForClick(speech, prefs),
+  sticky: true,
+  live: true,
+});
 
 /** Um aviso que toma o balão de qualquer coisa. */
 export const isUrgent = (state: PetState): boolean => state === "lampada" || state === "erro" || state === "desconectado";

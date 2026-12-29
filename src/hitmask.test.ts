@@ -42,6 +42,17 @@ describe("buildFrameMask", () => {
   });
 });
 
+describe("linhas com desenho", () => {
+  const rows = (...alphas: number[]) => buildFrameMask(sheet(alphas), 2, { x: 0, y: 0, w: 2, h: 4, duration: null }).rows;
+
+  it("vão da primeira à última que não está vazia", () => {
+    expect(rows(0, 0, 0, 9, 0, 0, 255, 0)).toEqual({ top: 1, bottom: 4 });
+    expect(rows(0, 0, 1, 0, 0, 0, 0, 0)).toEqual({ top: 1, bottom: 2 });
+  });
+
+  it("um quadro vazio não tem nenhuma", () => expect(rows(0, 0, 0, 0, 0, 0, 0, 0)).toBeNull());
+});
+
 describe("buildMasks", () => {
   it("uma máscara por quadro único, mesmo que várias tags o usem", () => {
     const shared = frame(0, 2);

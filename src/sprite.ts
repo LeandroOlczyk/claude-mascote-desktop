@@ -5,15 +5,16 @@
 // setTimeout pendente por vez, e nenhum quando não há o que animar. O PropTransition usa mais um, só
 // enquanto o notebook abre ou fecha, o HelperCrew outro, só enquanto há ajudantes, e a bandeirinha outro, só ao subir.
 
-import { type Costume, dress, isAsleepAnim } from "./costume";
-import { type CrewStage, HELPER_TAGS, HelperCrew } from "./helperCrew";
+import { type BubbleSpot, bubbleSpot, isSameSpot, joinRows, moveRows, type Rows } from "./bubbleSpot";
+import { type Costume, dress, isAsleepAnim, type Outfit } from "./costume";
+import { type CrewStage, HELPER_TAGS, HelperCrew, type PlacedFrame } from "./helperCrew";
 import type { Helper } from "./helpers";
 import { buildMasks, type FrameMask } from "./hitmask";
 import type { Point } from "./json";
 import { bodyPixel, FLAG_RISING_TAG, FLAG_TAG, type PetLayout } from "./layout";
-import { anchorPoint, objectRect, type OverlayObject } from "./overlays";
+import { anchorPoint, objectRect, type OverlayObject, type Rect } from "./overlays";
 import { type BodyColor, ORIGINAL_COLOR, recolor } from "./palette";
-import { progressPaints, type ProgressStyle, toneColor } from "./progressBar";
+import { type Paint, progressPaints, type ProgressStyle, toneColor } from "./progressBar";
 import { type OpeningProp, PropTransition } from "./propTransition";
 import { type Animations, type CommonObjects, framesFor, type LoadedSkin, objectsFor, type SheetFrame } from "./skin";
 import type { AnimName } from "./stateMachine";
@@ -150,22 +151,17 @@ function paint(image: HTMLImageElement, color: BodyColor): CanvasImageSource {
   }
 }
 
-/**
- * Lê as planilhas uma vez e monta a máscara de cada quadro clicável: os do corpo e os da bandeirinha.
- * null se o WebView não deixar ler os pixels.
- */
+/** Lê as planilhas uma vez e monta a máscara de cada quadro. null se o WebView não deixar ler os pixels. */
 function readMasks({ image, animations, common }: LoadedSkin): Map<SheetFrame, FrameMask> | null {
-  const read = (from: HTMLImageElement, clickable: Animations): Map<SheetFrame, FrameMask> => {
+  const read = (from: HTMLImageElement, tags: Animations): Map<SheetFrame, FrameMask> => {
     const { data, width } = readPixels(from).pixels;
-    return buildMasks(data, width, clickable);
+    return buildMasks(data, width, tags);
   };
   try {
     const masks = read(image, animations);
-    if (common === null) return masks;
-    const flag = new Map([...common.animations].filter(([tag]) => tag === FLAG_TAG || tag === FLAG_RISING_TAG));
-    return new Map([...masks, ...read(common.image, flag)]);
+    return common === null ? masks : new Map([...masks, ...read(common.image, common.animations)]);
   } catch (error) {
-    console.error("[ClaudePet] Não consegui montar a máscara de cliques; o clique vale no quadro inteiro.", error);
+    console.error("[ClaudePet] Não consegui ler os pixels da arte; o clique vale no quadro inteiro, e o balão fica longe.", error);
     return null;
   }
 }
@@ -202,6 +198,20 @@ interface Stage {
   objectsImage: CanvasImageSource | null;
   masks: Map<SheetFrame, FrameMask> | null;
   player: FramePlayer;
+  /** As linhas do canvas que cada animação ocupa, por animação e enfeite. */
+  scenes: Map<string, Rows | null>;
+}
+
+/** O lugar de um objeto no canvas. `anchor`: no lugar do ponto da skin (a cabeça, que se mexe). */
+function placeObject({ skin, layout }: Stage, object: OverlayObject, frame: SheetFrame, anchor?: Point): Rect {
+  const rect = objectRect(anchor ?? anchorPoint(skin.config, object.ponto), object.deslocamento, { w: frame.w, h: frame.h });
+  return { ...rect, x: layout.body[0] + rect.x, y: layout.body[1] + rect.y };
+}
+
+/** As linhas do canvas que um quadro desenhado em `y` ocupa; null se ele está vazio. */
+function rowsOf({ masks }: Stage, frame: SheetFrame, y: number): Rows | null {
+  const rows = masks?.get(frame)?.rows ?? null;
+  return rows && moveRows(rows, y);
 }
 
 interface DrawnFrame {
@@ -220,6 +230,8 @@ export class Sprite {
   private drawn: DrawnFrame | null = null;
   private reducedMotion = false;
   private frameListener: (() => void) | null = null;
+  private spotListener: ((spot: BubbleSpot) => void) | null = null;
+  private spot: BubbleSpot | null = null;
   private readonly prop = new PropTransition(browserScheduler, () => this.redraw());
   private readonly crew = new HelperCrew(browserScheduler, () => performance.now(), () => this.redraw());
   private costume: Costume | null = null;
@@ -254,7 +266,7 @@ export class Sprite {
       sameSkin && previous.color === color
         ? { bodyImage: previous.bodyImage, objectsImage: previous.objectsImage }
         : { bodyImage: paint(skin.image, color), objectsImage: skin.common && paint(skin.common.image, color) };
-    this.stage = { skin, layout, scale, color, progressStyle, ...images, masks, player };
+    this.stage = { skin, layout, scale, color, progressStyle, ...images, masks, player, scenes: new Map() };
     this.drawn = null;
     this.introActive = false;
     this.prop.show(openingProp(skin.common, this.loopAnim), true);
@@ -332,6 +344,11 @@ export class Sprite {
     this.frameListener = listener;
   }
 
+  /** Chamado quando muda o lugar em que o balão encosta. */
+  onBubbleSpot(listener: (spot: BubbleSpot) => void): void {
+    this.spotListener = listener;
+  }
+
   /** true se o ponto da janela (px lógicos) está sobre um pixel não transparente do corpo ou da bandeirinha. */
   hitTest(x: number, y: number): boolean {
     const { stage, drawn, flagFrame } = this;
@@ -386,29 +403,86 @@ export class Sprite {
     const stage = this.stage;
     if (stage === null) return;
     const { layout } = stage;
+    const helpers = this.crew.placed();
+    const progress = this.progressRects(stage);
     this.ctx.clearRect(0, 0, layout.width, layout.height);
     this.drawFlag(stage);
-    this.drawHelpers(stage);
+    this.drawHelpers(stage, helpers);
     this.ctx.drawImage(stage.bodyImage, frame.x, frame.y, frame.w, frame.h, layout.body[0], layout.body[1], frame.w, frame.h);
     this.drawObjects(stage, frame, index);
-    this.drawProgress(stage);
+    this.drawProgress(stage, progress);
     this.drawn = { frame, index };
     this.frameListener?.();
+    this.placeBubble(stage, this.drawnRows(stage, helpers, progress));
   }
 
-  private drawProgress({ layout, color, progressStyle }: Stage): void {
-    const { ctx, progress } = this;
-    if (progress === null || layout.progress === null) return;
-    for (const { x, y, w, h, tone } of progressPaints(progressStyle, progress)) {
-      ctx.fillStyle = toneColor(tone, color);
-      ctx.fillRect(layout.progress.x + x, layout.progress.y + y, w, h);
+  private placeBubble(stage: Stage, drawn: Rows | null): void {
+    const { layout, scale, skin } = stage;
+    const centerX = layout.body[0] + skin.config.quadro[0] / 2;
+    const spot = bubbleSpot(drawn, [layout.width, layout.height], centerX, scale);
+    if (this.spot !== null && isSameSpot(spot, this.spot)) return;
+    this.spot = spot;
+    this.spotListener?.(spot);
+  }
+
+  /** As linhas do canvas ocupadas por tudo que está em cena; null se não deu para ler os pixels da arte. */
+  private drawnRows(stage: Stage, helpers: readonly PlacedFrame[], progress: readonly Paint[]): Rows | null {
+    if (stage.masks === null) return null;
+    const { flagFrame } = this;
+    const { flag } = stage.layout;
+    const moving = this.prop.current();
+    return joinRows([
+      this.sceneRows(stage),
+      flagFrame === null || flag === null ? null : rowsOf(stage, flagFrame, flag.y),
+      moving && rowsOf(stage, moving.frame, placeObject(stage, moving.object, moving.frame).y),
+      ...helpers.map(({ frame, y }) => rowsOf(stage, frame, y)),
+      ...progress.map(({ y, h }) => ({ top: y, bottom: y + h })),
+    ]);
+  }
+
+  /** As da animação, com o enfeite e os objetos, em todos os quadros dela: assim o balão não sobe e desce a cada um. */
+  private sceneRows(stage: Stage): Rows | null {
+    const key = `${this.shownAnim} ${this.costume}`;
+    const known = stage.scenes.get(key);
+    if (known !== undefined) return known;
+    const { skin, layout } = stage;
+    const body = framesFor(skin, this.shownAnim).frames;
+    const { hat, objects } = this.outfit(stage);
+    const framesOf = ({ tag }: OverlayObject): readonly SheetFrame[] => skin.common?.animations.get(tag) ?? [];
+    const placed = (object: OverlayObject, frame: SheetFrame, anchor?: Point): Rows | null =>
+      rowsOf(stage, frame, placeObject(stage, object, frame, anchor).y);
+    const hatFrame = hat === null ? undefined : framesOf(hat)[0];
+    const rows = joinRows([
+      ...body.map((frame) => rowsOf(stage, frame, layout.body[1])),
+      ...(hat === null || hatFrame === undefined ? [] : body.map((frame) => placed(hat, hatFrame, this.headOf(stage, frame)))),
+      ...objects.flatMap((object) => framesOf(object).map((frame) => placed(object, frame))),
+    ]);
+    stage.scenes.set(key, rows);
+    return rows;
+  }
+
+  private outfit({ skin }: Stage): Outfit {
+    return dress(this.shownAnim, this.costume, objectsFor(skin, this.shownAnim));
+  }
+
+  private drawProgress({ color }: Stage, progress: readonly Paint[]): void {
+    for (const { x, y, w, h, tone } of progress) {
+      this.ctx.fillStyle = toneColor(tone, color);
+      this.ctx.fillRect(x, y, w, h);
     }
+  }
+
+  /** O andamento da tarefa, já no lugar dele no canvas. */
+  private progressRects({ layout, progressStyle }: Stage): Paint[] {
+    const at = layout.progress;
+    if (this.progress === null || at === null) return [];
+    return progressPaints(progressStyle, this.progress).map((paint) => ({ ...paint, x: at.x + paint.x, y: at.y + paint.y }));
   }
 
   private drawObjects(stage: Stage, body: SheetFrame, index: number): void {
     const common = stage.skin.common;
     if (common === null) return;
-    const { hat, objects } = dress(this.shownAnim, this.costume, objectsFor(stage.skin, this.shownAnim));
+    const { hat, objects } = this.outfit(stage);
     const hatFrame = hat === null ? undefined : common.animations.get(hat.tag)?.[0];
     if (hat !== null && hatFrame !== undefined) this.drawObject(stage, hat, hatFrame, this.headOf(stage, body));
     // Abrindo, o quadro da abertura fica no lugar do objeto; fechando, fica por baixo dos objetos da animação nova.
@@ -428,15 +502,10 @@ export class Sprite {
     return body.head ?? [x, isAsleepAnim(this.shownAnim) ? y + LYING_HEAD_DROP : y];
   }
 
-  private drawObject(
-    { skin, layout, objectsImage }: Stage,
-    object: OverlayObject,
-    frame: SheetFrame,
-    anchor: Point = anchorPoint(skin.config, object.ponto),
-  ): void {
-    if (objectsImage === null) return;
-    const rect = objectRect(anchor, object.deslocamento, { w: frame.w, h: frame.h });
-    this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, layout.body[0] + rect.x, layout.body[1] + rect.y, frame.w, frame.h);
+  private drawObject(stage: Stage, object: OverlayObject, frame: SheetFrame, anchor?: Point): void {
+    if (stage.objectsImage === null) return;
+    const { x, y } = placeObject(stage, object, frame, anchor);
+    this.ctx.drawImage(stage.objectsImage, frame.x, frame.y, frame.w, frame.h, x, y, frame.w, frame.h);
   }
 
   /** Prepara os quadros da bandeirinha com a arte da skin em cena. Quem chama redesenha. */
@@ -468,9 +537,9 @@ export class Sprite {
   }
 
   /** Os ajudantes, atrás do corpo: é de lá que eles saem. */
-  private drawHelpers({ objectsImage }: Stage): void {
+  private drawHelpers({ objectsImage }: Stage, helpers: readonly PlacedFrame[]): void {
     if (objectsImage === null) return;
-    for (const { frame, x, y } of this.crew.placed()) {
+    for (const { frame, x, y } of helpers) {
       this.ctx.drawImage(objectsImage, frame.x, frame.y, frame.w, frame.h, x, y, frame.w, frame.h);
     }
   }
