@@ -23,12 +23,14 @@ import {
   displayAnim,
   introFor,
   isUrgent,
+  isWorking,
   pettingAnim,
   type Prefs,
   restOf,
   SLEEPING_HINT,
 } from "./presentation";
 import type { ProgressStyle } from "./progressBar";
+import { type Moment, QUIP_MS, type Quip, type QuipKind } from "./quips";
 import type { ReadyTask } from "./readyTasks";
 import type { Scheduler } from "./sprite";
 import { type AnimName, type ClaudeEvent, type Detail, isAsleep, type Output, type PetMachine } from "./stateMachine";
@@ -61,6 +63,11 @@ export interface PetActions {
   conversationTokens(session: string): Promise<number | null>;
 }
 
+/** As frases que ele solta de vez em quando. */
+export interface QuipSource {
+  update(moment: Moment, isBubbleFree: boolean): Quip | null;
+}
+
 export const FOCUS_FAILED_MESSAGE = "Não achei a janela que está esperando. Volte para ela pela barra de tarefas.";
 /** O mesmo, numa linha só, embaixo da frase de quem foi clicado. */
 export const FOCUS_FAILED_NOTE = "Abra a janela pela barra de tarefas";
@@ -91,6 +98,8 @@ export class PetController {
   private replyUntil: number | null = null;
   /** O aviso do próprio app que está no balão; null: não é um. */
   private notified: { message: string; error: boolean } | null = null;
+  /** A frase solta que está no balão, e até quando; null: não é uma. */
+  private quip: { kind: QuipKind; until: number } | null = null;
   /** Como o usuário quer ver o andamento; null: as configurações ainda não chegaram. */
   private progressStyle: ProgressStyle | null = null;
   /** Até quando mostrar o exemplo de andamento. Ele acaba antes se o balão que o explica muda. */
@@ -107,6 +116,7 @@ export class PetController {
     private readonly scheduler: Scheduler,
     private readonly now: () => number,
     private readonly date: () => Date,
+    private readonly quips: QuipSource,
   ) {
     this.throttle = new BubbleThrottle(now);
     this.life = new IdleLife(now, date);
@@ -150,6 +160,7 @@ export class PetController {
     const scene = this.life.update(this.rest(), this.replyUntil === null);
     this.refreshLoop();
     if (scene !== null) this.greet(scene);
+    this.quipNow();
   }
 
   /**
@@ -287,11 +298,12 @@ export class PetController {
     if (output !== null) this.present(output, introFor(output, this.prefs), bubbleFor(output, this.prefs));
   }
 
-  /** O tempo passar (a comemoração acaba, ele adormece) não apaga o balão de uma festa nem um aviso do app. */
+  /** O tempo passar (a comemoração acaba, ele adormece) não apaga o balão de uma festa, uma frase dele nem um aviso do app. */
   private passTime(output: Output | null): void {
     if (output === null) return;
     const bubble = bubbleFor(output, this.prefs);
-    const keeps = bubble.message === null && (this.life.scene !== null || this.notified !== null);
+    const covered = this.life.scene !== null || this.notified !== null || this.quipKind() !== null;
+    const keeps = bubble.message === null && covered;
     this.present(output, introFor(output, this.prefs), keeps ? null : bubble);
   }
 
@@ -370,6 +382,23 @@ export class PetController {
     this.say(message, { ...QUIET, ttlMs: SCENE_MS[scene] });
   }
 
+  /** De vez em quando ele solta uma frase, nunca por cima de outra, de um aviso, de uma resposta ou dos detalhes. */
+  private quipNow(): void {
+    const isSpeaking = this.replyUntil !== null || this.notified?.error === true || this.quipKind() !== null;
+    const isBubbleFree = canSpeak(this.prefs) && !this.dragging && !this.hover.isOpen && !isSpeaking;
+    const restedMs = this.life.scene === null ? this.life.restedMs : 0;
+    const hardTasks = isWorking(this.shown.state) ? this.machine.hardTasks() : [];
+    const quip = this.quips.update({ restedMs, hardTasks }, isBubbleFree);
+    if (quip === null) return;
+    this.say(quip.message, { ...QUIET, ttlMs: QUIP_MS });
+    this.quip = { kind: quip.kind, until: this.now() + QUIP_MS };
+  }
+
+  /** O tipo da frase solta que ainda está no balão; null: nenhuma. */
+  private quipKind(): QuipKind | null {
+    return this.quip !== null && this.now() < this.quip.until ? this.quip.kind : null;
+  }
+
   /** Troca só o loop (olhar, arrastar, cenas), sem mexer no balão nem cortar uma intro. */
   private refreshLoop(): void {
     const next = this.loopFor(this.shown);
@@ -381,6 +410,8 @@ export class PetController {
 
   /** Balão de trabalho fora do intervalo não aparece (e some o que estava na tela, menos uma resposta ou um aviso). */
   private showBubble(plan: BubblePlan): void {
+    // Cada ferramenta traz um balão de trabalho: a reclamação fica o bastante para ser lida.
+    if (plan.throttled && this.quipKind() === "reclamacao") return;
     const skipped = plan.throttled && plan.message !== null && !this.throttle.allow();
     if (skipped && this.replyUntil !== null) return;
     this.say(skipped ? null : plan.message, plan);
@@ -389,6 +420,7 @@ export class PetController {
   private say(message: string | null, options: BubbleOptions): void {
     this.notified = null;
     this.replyUntil = null;
+    this.quip = null;
     this.exampleUntil = Number.NEGATIVE_INFINITY;
     this.bubble.show(message, options);
   }

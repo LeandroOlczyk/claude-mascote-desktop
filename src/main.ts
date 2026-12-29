@@ -4,6 +4,8 @@ import { Bubble } from "./bubble";
 import { DEFAULT_SETTINGS, type Settings } from "./contracts";
 import { PetController } from "./controller";
 import { bindPointer } from "./pointerBinding";
+import { quipStore } from "./quipStore";
+import { Quips } from "./quips";
 import { SettingsApplier } from "./settingsApplier";
 import { browserScheduler, Sprite } from "./sprite";
 import { PetMachine } from "./stateMachine";
@@ -46,15 +48,18 @@ async function start(): Promise<void> {
   const pet = requireElement("pet");
   const bubble = new Bubble(requireElement("bubble"), requireElement("announcer"));
   const sprite = new Sprite(requireElement<HTMLCanvasElement>("sprite"));
-  const machine = new PetMachine({}, () => performance.now());
+  const now = () => performance.now();
+  const date = () => new Date();
+  const machine = new PetMachine({}, now);
   const controller = new PetController(
     machine,
     sprite,
     bubble,
     backend,
     browserScheduler,
-    () => performance.now(),
-    () => new Date(),
+    now,
+    date,
+    new Quips(date, quipStore),
   );
   const settings = new SettingsApplier(
     {

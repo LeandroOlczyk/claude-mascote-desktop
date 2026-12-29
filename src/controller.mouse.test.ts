@@ -98,6 +98,7 @@ function build(): PetController {
     scheduler,
     now,
     () => new Date(),
+    { update: () => null },
   );
 }
 

@@ -35,6 +35,9 @@ export interface BubblePlan extends BubbleOptions {
 
 const SILENT: BubblePlan = { message: null, sticky: false, announce: false, throttled: false };
 
+/** O Claude está fazendo algo agora. */
+export const isWorking = (state: PetState): boolean => state === "trabalhando" || state === "pensando";
+
 /**
  * Balão de um estado do Claude: a lâmpada fica até a próxima mensagem; só lâmpada e erro são anunciados;
  * trabalhando e pensando somem em 3 s e são espaçados. Desconectado é um aviso do próprio app: aparece sempre.
@@ -44,7 +47,7 @@ export function bubbleFor(output: Pick<Output, "state" | keyof Speech>, prefs: P
     return { message: output.message, sticky: false, announce: !prefs.naoPerturbe, ttlMs: OFFLINE_BUBBLE_MS, throttled: false };
   }
   if (!canSpeak(prefs)) return SILENT;
-  const working = output.state === "trabalhando" || output.state === "pensando";
+  const working = isWorking(output.state);
   return {
     message: output.message,
     title: output.title,

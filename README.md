@@ -65,6 +65,8 @@ Em tarefas de 5 minutos ou mais, uma **bandeirinha quadriculada** fica ao lado d
 
 Quando está parado, de vez em quando ele toma um café, lê, rega a plantinha, ouve música ou recebe a visita de uma borboleta.
 
+Bem de vez em quando, ele também solta uma frase: um incentivo ("Gosto de trabalhar com você.") ou, no meio de uma tarefa complicada, uma reclamação ("Isso não estava na descrição da vaga..."). São no máximo um incentivo a cada 3 horas e duas reclamações por dia.
+
 <img src="docs/img/manias.png" width="480" alt="Tomando café, lendo, regando a plantinha, ouvindo música e com uma borboleta na cabeça">
 
 Nas datas especiais, ele se arruma: gorro no Natal, chapéu e fogos na virada do ano e um bolo no seu aniversário.

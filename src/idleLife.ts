@@ -56,6 +56,11 @@ export class IdleLife {
     return this.running?.scene ?? null;
   }
 
+  /** Há quanto tempo está parado e acordado, sem que nada aconteça. */
+  get restedMs(): number {
+    return this.awakeSince === null ? 0 : this.now() - this.awakeSince;
+  }
+
   setBirthday(birthday: Birthday | null): void {
     this.birthday = birthday;
   }

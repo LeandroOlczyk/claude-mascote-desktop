@@ -124,6 +124,8 @@ export interface PetOptions {
   longTurnMs: number;
   /** A partir desta duração, a tarefa que acaba deixa a bandeirinha, até o usuário ver. */
   readyTurnMs: number;
+  /** A tarefa que passa desta duração é complexa. */
+  hardTurnMs: number;
   /** Sem eventos por este tempo, o ajudante é dado como encerrado. */
   staleHelperMs: number;
 }
@@ -139,8 +141,12 @@ const DEFAULT_OPTIONS: PetOptions = {
   staleWorkMs: 15 * MINUTE_MS,
   longTurnMs: MINUTE_MS,
   readyTurnMs: 5 * MINUTE_MS,
+  hardTurnMs: 15 * MINUTE_MS,
   staleHelperMs: 10 * MINUTE_MS,
 };
+
+/** Com tantos ajudantes ao mesmo tempo, a tarefa é complexa. */
+const HARD_TASK_HELPERS = 3;
 
 const DEFAULT_SESSION = "default";
 /** Sessão sem eventos por mais que isso é descartada do mapa. */
@@ -609,6 +615,17 @@ export class PetMachine {
   progress(): Progress | null {
     const followed = this.followed();
     return followed && { done: followed.progress.done, total: followed.progress.total };
+  }
+
+  /** As tarefas em andamento que já se mostraram complexas: as longas e as que ocupam vários ajudantes. */
+  hardTasks(): string[] {
+    const t = this.now();
+    const isHard = ([conversation, session]: [string, Session]): boolean => {
+      if (session.turnStartedAt === null || !this.isUnderway(conversation, session, false, t)) return false;
+      const workedMs = session.workedMs + t - session.turnStartedAt;
+      return workedMs > this.options.hardTurnMs || this.roster.working(t, conversation).length >= HARD_TASK_HELPERS;
+    };
+    return [...this.sessions].filter(isHard).map(([conversation, { taskStartedAt }]) => `${conversation} ${taskStartedAt}`);
   }
 
   /** O que o mascote está fazendo e há quanto tempo, para quem quer saber. null durante um erro, que tem o próprio aviso. */

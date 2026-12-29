@@ -75,6 +75,9 @@ const actions: PetActions = {
 };
 const bubble: BubbleView = { show: (message, options) => bubbles.push({ message, options }) };
 
+/** As frases que ele solta têm os próprios testes. */
+const NO_QUIPS = { update: () => null };
+
 const lastBubble = (): Shown | undefined => bubbles[bubbles.length - 1];
 
 function event(name: string, extra: Partial<ClaudeEvent> = {}): ClaudeEvent {
@@ -88,7 +91,7 @@ beforeEach(() => {
   scheduler = new FakeScheduler();
   focus = vi.fn(() => Promise.resolve(true));
   machine = new PetMachine({}, () => clock);
-  pet = new PetController(machine, view, bubble, actions, scheduler, () => clock, () => DAYTIME);
+  pet = new PetController(machine, view, bubble, actions, scheduler, () => clock, () => DAYTIME, NO_QUIPS);
   pet.start();
   calls.length = 0;
   bubbles.length = 0;
@@ -832,7 +835,7 @@ describe("falha ao tocar", () => {
         throw new Error(`sem ${anim}`);
       },
     };
-    const other = new PetController(machine, broken, bubble, actions, scheduler, () => clock, () => DAYTIME);
+    const other = new PetController(machine, broken, bubble, actions, scheduler, () => clock, () => DAYTIME, NO_QUIPS);
     expect(() => other.handleEvent(event("Stop"))).not.toThrow();
     expect(error).toHaveBeenCalled();
     error.mockRestore();
